@@ -20,6 +20,7 @@ import {
   Users,
   XCircle,
 } from 'lucide-react';
+import { formatFirestoreUiError } from '../firebase';
 import {
   addStudentInvitesByEmails,
   approveJoinRequests,
@@ -144,7 +145,7 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
         }
       }
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Không thể tải danh sách lớp học.');
+      onNotify(formatFirestoreUiError(err, 'Không thể tải danh sách lớp học.'));
     } finally {
       setLoadingList(false);
     }
@@ -164,7 +165,7 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
       setRosterAssignments(data.assignments);
       setRosterSubmissions(data.submissions);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Không thể tải dữ liệu lớp học.');
+      onNotify(formatFirestoreUiError(err, 'Không thể tải dữ liệu lớp học.'));
     } finally {
       setLoadingRoster(false);
     }
@@ -185,7 +186,7 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
         setStudentAssignments(data.assignments);
         setStudentSubmissions(data.mySubmissions);
       } catch (err) {
-        onNotify(err instanceof Error ? err.message : 'Không thể tải đề thi của lớp.');
+        onNotify(formatFirestoreUiError(err, 'Không thể tải đề thi của lớp.'));
       } finally {
         setLoadingStudentWorkspace(false);
       }
@@ -299,7 +300,7 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
         }
         await loadOverview();
       } catch (err) {
-        onNotify(err instanceof Error ? err.message : 'Không thể tham gia lớp học.');
+        onNotify(formatFirestoreUiError(err, 'Không thể tham gia lớp học.'));
       } finally {
         setSubmittingJoin(false);
       }
@@ -606,7 +607,7 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
       setSelectedClassId(created.id);
       onNotify(`Đã tạo lớp "${created.name}" với mã lớp ${created.joinCode}`);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Không thể tạo lớp học.');
+      onNotify(formatFirestoreUiError(err, 'Không thể tạo lớp học.'));
     } finally {
       setCreatingClass(false);
     }
@@ -632,7 +633,7 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
         }. Học sinh sẽ tự động vào lớp khi đăng nhập bằng email đó.`,
       );
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Không thể thêm học sinh.');
+      onNotify(formatFirestoreUiError(err, 'Không thể thêm học sinh.'));
     } finally {
       setAddingEmails(false);
     }
@@ -655,7 +656,7 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
       await Promise.all([loadTeacherRoster(selectedClassroom.id), loadOverview()]);
       onNotify(`Đã giao đề "${sourceExam.title}" cho lớp ${selectedClassroom.name}.`);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Không thể giao đề cho lớp.');
+      onNotify(formatFirestoreUiError(err, 'Không thể giao đề cho lớp.'));
     } finally {
       setAssigningExam(false);
     }

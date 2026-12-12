@@ -454,19 +454,18 @@ export async function createClassroom(params: {
   const classId = sanitizeId(`cls_${Date.now()}`);
   const teacherName = (user.displayName || user.email?.split('@')[0] || 'Giáo viên').slice(0, 120);
 
-  let joinCode = (customCode || '')
-    .toUpperCase()
-    .replace(/[^A-Z0-9]/g, '')
-    .slice(0, 12);
-  if (joinCode.length < 4) {
-    joinCode = generateJoinCode(6);
+  const trimmedCustom = (customCode || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if ((customCode || '').trim().length > 0 && trimmedCustom.length < 4) {
+    throw new Error('Mã lớp tự nhập cần ít nhất 4 ký tự chữ cái hoặc số (VD: TOAN12A1).');
   }
+
+  let joinCode = trimmedCustom ? trimmedCustom.slice(0, 12) : generateJoinCode(6);
 
   const codeRef = doc(db, 'classCodes', joinCode);
   try {
     const existingCode = await getDoc(codeRef);
     if (existingCode.exists()) {
-      if (customCode) {
+      if (trimmedCustom) {
         throw new Error(`Mã lớp "${joinCode}" đã tồn tại. Vui lòng chọn mã khác.`);
       }
       joinCode = generateJoinCode(7);

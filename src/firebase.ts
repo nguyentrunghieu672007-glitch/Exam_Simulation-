@@ -18,7 +18,7 @@ const firebaseConfig = {
 };
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app);
+export const db = getFirestore(app, 'ai-studio-139f65b0-14cc-42b2-98b9-5dcec53aadd0');
 export const auth = getAuth(app);
 
 export const ADMIN_EMAILS = ['nguyentrunghieu672007@gmail.com'];
@@ -78,6 +78,28 @@ export function handleFirestoreError(
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
+}
+
+export function formatFirestoreUiError(err: unknown, fallback: string): string {
+  const raw = err instanceof Error ? err.message : String(err || '');
+  let detail = raw;
+  try {
+    const parsed = JSON.parse(raw) as { error?: string; path?: string | null };
+    if (parsed && typeof parsed.error === 'string') {
+      detail = parsed.error;
+    }
+  } catch {
+    // raw is already plain text
+  }
+
+  const lower = detail.toLowerCase();
+  if (lower.includes('client is offline') || lower.includes('unavailable')) {
+    return 'Không kết nối được Firestore. Hãy kiểm tra trong Firebase Console (exam-simulation) đã tạo Firestore Database "(default)" chưa.';
+  }
+  if (lower.includes('missing or insufficient permissions') || lower.includes('permission-denied')) {
+    return 'Thiếu quyền ghi/đọc Firestore. Hãy đảm bảo đã dán file firestore.rules lên Firebase Console -> Firestore -> Rules và đăng nhập bằng Gmail Admin.';
+  }
+  return detail || fallback;
 }
 
 export async function testConnection(): Promise<void> {
