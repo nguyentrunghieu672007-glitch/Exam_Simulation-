@@ -115,7 +115,7 @@ function MainApp() {
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
-    window.setTimeout(() => setToastMsg(null), 4000);
+    window.setTimeout(() => setToastMsg((prev) => (prev === msg ? null : prev)), 8000);
   };
 
   const allExams = useMemo(() => {
@@ -247,7 +247,24 @@ function MainApp() {
       await signInWithGoogle();
     } catch (err) {
       console.error('Sign in failed:', err);
-      showToast('Đăng nhập không thành công. Vui lòng thử lại.');
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/unauthorized-domain') {
+        showToast(
+          `Domain hiện tại (${window.location.hostname}) chưa được thêm vào Authorized domains trong Firebase Authentication.`,
+        );
+      } else if (code === 'auth/operation-not-allowed') {
+        showToast(
+          'Chức năng đăng nhập bằng Google chưa được bật trong Firebase Console -> Authentication -> Sign-in method.',
+        );
+      } else if (code === 'auth/popup-blocked') {
+        showToast('Trình duyệt đang chặn cửa sổ bật lên (Popup). Vui lòng cho phép popup rồi thử lại.');
+      } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        showToast('Bạn đã đóng cửa sổ đăng nhập Google trước khi hoàn tất.');
+      } else {
+        showToast(
+          `Đăng nhập không thành công${code ? ` (${code})` : ''}. Vui lòng thử lại.`,
+        );
+      }
     }
   };
 
