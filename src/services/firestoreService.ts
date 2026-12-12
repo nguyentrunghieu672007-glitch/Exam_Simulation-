@@ -14,7 +14,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import type { User } from 'firebase/auth';
+import { updateProfile, type User } from 'firebase/auth';
 import { db, handleFirestoreError, isUserAdmin, OperationType } from '../firebase';
 import type {
   ClassAssignment,
@@ -644,7 +644,13 @@ export async function claimPendingClassInvites(user: User): Promise<number> {
 export async function requestJoinClassByCode(
   user: User,
   rawCode: string,
-): Promise<{ status: 'requested' | 'already_member' | 'already_pending' | 'auto_joined'; className: string }> {
+  rawStudentName: string,
+): Promise<{ status: 'requested' | 'already_member' | 'already_pending'; className: string }> {
+  const cleanName = rawStudentName.trim().replace(/\s+/g, ' ').slice(0, 120);
+  if (cleanName.length < 2) {
+    throw new Error('Vui lòng nhập họ và tên học sinh đầy đủ (tối thiểu 2 ký tự).');
+  }
+
   const code = rawCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (code.length < 4 || code.length > 12) {
     throw new Error('Mã lớp học không hợp lệ (4–12 ký tự chữ/số).');
@@ -673,39 +679,22 @@ export async function requestJoinClassByCode(
       return { status: 'already_member', className: codeData.className };
     }
 
-    // Check if the teacher already pre-invited this student's email
-    if (user.email) {
-      const invQ = query(
-        collection(db, 'pendingInvites'),
-        where('email', '==', user.email.toLowerCase()),
-        limit(30),
-      );
-      const invSnap = await getDocs(invQ);
-      const matched = invSnap.docs.find(
-        (d) => d.data().classId === codeData.classId && d.data().status === 'pending',
-      );
-      if (matched) {
-        await claimPendingClassInvites(user);
-        return { status: 'auto_joined', className: codeData.className };
-      }
-    }
-
     const classReqRef = doc(db, 'classrooms', codeData.classId, 'joinRequests', user.uid);
     const userReqRef = doc(db, 'users', user.uid, 'joinRequests', codeData.classId);
+    const userProfileRef = doc(db, 'users', user.uid);
     const existingReq = await getDoc(classReqRef);
 
     if (existingReq.exists() && existingReq.data().status === 'pending') {
       return { status: 'already_pending', className: codeData.className };
     }
 
-    const studentName = (user.displayName || user.email?.split('@')[0] || 'Học sinh').slice(0, 120);
     const studentEmail = (user.email || 'student@user').toLowerCase().slice(0, 200);
 
     const batch = writeBatch(db);
     if (existingReq.exists() && existingReq.data().status === 'rejected') {
       batch.update(classReqRef, {
         status: 'pending',
-        studentName,
+        studentName: cleanName,
         updatedAt: serverTimestamp(),
       });
       batch.set(userReqRef, {
@@ -729,7 +718,7 @@ export async function requestJoinClassByCode(
         joinCode: code,
         teacherName: codeData.teacherName,
         studentUid: user.uid,
-        studentName,
+        studentName: cleanName,
         studentEmail,
         status: 'pending',
         createdAt: serverTimestamp(),
@@ -749,10 +738,24 @@ export async function requestJoinClassByCode(
       });
     }
 
+    const profileSnap = await getDoc(userProfileRef);
+    if (profileSnap.exists()) {
+      batch.update(userProfileRef, {
+        displayName: cleanName,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
     await batch.commit();
+    await updateProfile(user, { displayName: cleanName }).catch(() => undefined);
     return { status: 'requested', className: codeData.className };
   } catch (error) {
-    if (error instanceof Error && (error.message.includes('Mã lớp') || error.message.includes('Không tìm thấy'))) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('Mã lớp') ||
+        error.message.includes('Không tìm thấy') ||
+        error.message.includes('họ và tên'))
+    ) {
       throw error;
     }
     handleFirestoreError(error, OperationType.WRITE, codePath);

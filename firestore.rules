@@ -16,10 +16,7 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isSignedIn() && (
-        request.auth.token.email == 'nguyentrunghieu672007@gmail.com' ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+      return isSignedIn() && request.auth.token.email.lower() == 'nguyentrunghieu672007@gmail.com';
     }
 
     // 3. Collection Match Blocks

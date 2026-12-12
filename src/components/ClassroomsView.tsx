@@ -11,8 +11,10 @@ import {
   KeyRound,
   LogIn,
   Plus,
+  RefreshCw,
   Send,
   Trash2,
+  User as UserIcon,
   UserCheck,
   UserPlus,
   Users,
@@ -100,10 +102,17 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
   const [selectedStudentClassId, setSelectedStudentClassId] = useState<string | null>(null);
   const [studentAssignments, setStudentAssignments] = useState<ClassAssignment[]>([]);
   const [studentSubmissions, setStudentSubmissions] = useState<ClassSubmission[]>([]);
+  const [studentNameInput, setStudentNameInput] = useState(user?.displayName || '');
   const [joinCodeInput, setJoinCodeInput] = useState('');
   const [submittingJoin, setSubmittingJoin] = useState(false);
   const [loadingList, setLoadingList] = useState(false);
   const [loadingStudentWorkspace, setLoadingStudentWorkspace] = useState(false);
+
+  useEffect(() => {
+    if (user?.displayName) {
+      setStudentNameInput((prev) => (prev.trim() ? prev : user.displayName || ''));
+    }
+  }, [user]);
 
   const loadOverview = useCallback(async () => {
     if (!user) return;
@@ -274,19 +283,19 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
   if (!isAdmin) {
     const handleStudentJoinSubmit = async (e: React.FormEvent) => {
       e.preventDefault();
-      if (!joinCodeInput.trim()) return;
+      if (!studentNameInput.trim() || !joinCodeInput.trim()) return;
       setSubmittingJoin(true);
       try {
-        const res = await requestJoinClassByCode(user, joinCodeInput);
+        const res = await requestJoinClassByCode(user, joinCodeInput, studentNameInput);
         setJoinCodeInput('');
         if (res.status === 'already_member') {
           onNotify(`Bạn đã là thành viên của lớp "${res.className}".`);
         } else if (res.status === 'already_pending') {
-          onNotify(`Yêu cầu tham gia lớp "${res.className}" của bạn đang chờ giáo viên duyệt.`);
-        } else if (res.status === 'auto_joined') {
-          onNotify(`Bạn đã được tham gia ngay vào lớp "${res.className}"!`);
+          onNotify(`Yêu cầu tham gia lớp "${res.className}" của bạn đang chờ Admin duyệt.`);
         } else {
-          onNotify(`Đã gửi yêu cầu tham gia lớp "${res.className}". Vui lòng chờ giáo viên duyệt.`);
+          onNotify(
+            `Đã gửi yêu cầu tham gia lớp "${res.className}" với tên "${studentNameInput.trim()}". Vui lòng đợi Admin duyệt.`,
+          );
         }
         await loadOverview();
       } catch (err) {
@@ -300,49 +309,87 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
 
     return (
       <div className="space-y-6">
-        {/* Join Class By Code Banner */}
-        <section className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+        {/* Join Class By Name + Code Banner */}
+        <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
           <div className="space-y-1">
             <h2 className="text-2xl font-display font-bold text-slate-900">
               Lớp học của tôi
             </h2>
             <p className="text-sm text-slate-600">
-              Nhập mã lớp học do giáo viên cung cấp để gửi yêu cầu duyệt vào lớp và làm bài kiểm tra được giao.
+              Nhập họ và tên đầy đủ cùng mã lớp học do giáo viên (Admin) cung cấp, sau đó đợi duyệt để vào lớp làm bài.
             </p>
           </div>
 
           <form
             onSubmit={handleStudentJoinSubmit}
-            className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0"
+            className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end"
           >
-            <div className="relative">
-              <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={joinCodeInput}
-                onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
-                placeholder="Nhập mã lớp (VD: K9X4M2)"
-                maxLength={12}
-                className="pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 bg-white font-mono-code text-sm uppercase text-slate-900 w-full sm:w-56 focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
+            <div className="md:col-span-5 space-y-1">
+              <label className="text-xs font-medium text-slate-600">
+                Họ và tên học sinh *
+              </label>
+              <div className="relative">
+                <UserIcon className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  required
+                  value={studentNameInput}
+                  onChange={(e) => setStudentNameInput(e.target.value)}
+                  placeholder="Nhập họ tên của bạn (VD: Nguyễn Văn A)"
+                  maxLength={120}
+                  className="pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 w-full focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
             </div>
-            <button
-              type="submit"
-              disabled={submittingJoin || !joinCodeInput.trim()}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-blue-700 text-white text-sm font-semibold hover:bg-blue-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Send className="w-4 h-4" />
-              {submittingJoin ? 'Đang gửi...' : 'Tham gia bằng mã'}
-            </button>
+
+            <div className="md:col-span-4 space-y-1">
+              <label className="text-xs font-medium text-slate-600">
+                Mã lớp học *
+              </label>
+              <div className="relative">
+                <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  required
+                  value={joinCodeInput}
+                  onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                  placeholder="Nhập mã lớp (VD: K9X4M2)"
+                  maxLength={12}
+                  className="pl-9 pr-3 py-2.5 rounded-lg border border-slate-300 bg-white font-mono-code text-sm uppercase text-slate-900 w-full focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+            </div>
+
+            <div className="md:col-span-3">
+              <button
+                type="submit"
+                disabled={submittingJoin || !studentNameInput.trim() || !joinCodeInput.trim()}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-blue-700 text-white text-sm font-semibold hover:bg-blue-800 disabled:opacity-50 transition-colors whitespace-nowrap"
+              >
+                <Send className="w-4 h-4" />
+                {submittingJoin ? 'Đang gửi...' : 'Gửi yêu cầu vào lớp'}
+              </button>
+            </div>
           </form>
         </section>
 
         {/* Pending / Rejected Join Requests */}
         {visiblePendingRequests.length > 0 && (
           <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-            <h3 className="text-sm font-display font-bold text-slate-900">
-              Yêu cầu tham gia lớp đang chờ duyệt
-            </h3>
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="text-sm font-display font-bold text-slate-900">
+                Yêu cầu tham gia lớp đang chờ duyệt
+              </h3>
+              <button
+                type="button"
+                onClick={() => loadOverview()}
+                disabled={loadingList}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-700 hover:text-blue-800 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingList ? 'animate-spin' : ''}`} />
+                Kiểm tra duyệt
+              </button>
+            </div>
             <div className="divide-y divide-slate-100">
               {visiblePendingRequests.map((req) => (
                 <div
@@ -367,7 +414,7 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                       req.status === 'rejected' ? 'text-red-600' : 'text-amber-700'
                     }`}
                   >
-                    {req.status === 'rejected' ? 'Đã bị từ chối' : 'Chờ giáo viên duyệt'}
+                    {req.status === 'rejected' ? 'Đã bị từ chối' : 'Đang đợi Admin duyệt'}
                   </span>
                 </div>
               ))}

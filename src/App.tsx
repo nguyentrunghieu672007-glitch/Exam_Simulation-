@@ -358,7 +358,12 @@ function MainApp() {
                 type="button"
                 onClick={() => signOutUser()}
                 className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                title="Bấm để đăng xuất"
               >
+                <span className={adminFlag ? 'text-blue-700' : 'text-slate-500'}>
+                  {adminFlag ? 'Admin' : 'Học sinh'}
+                </span>
+                <span className="text-slate-300" aria-hidden="true">·</span>
                 <span className="max-w-[130px] truncate">
                   {user.displayName || user.email}
                 </span>
