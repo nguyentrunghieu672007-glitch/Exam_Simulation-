@@ -78,8 +78,7 @@ service cloud.firestore {
         allow delete: if isSignedIn() && request.auth.uid == uid;
 
         match /questions/{questionId} {
-          allow get: if isSignedIn() && request.auth.uid == uid;
-          allow list: if isSignedIn() && request.auth.uid == uid && resource.data.authorId == request.auth.uid;
+          allow get, list: if isSignedIn() && request.auth.uid == uid;
           allow create: if isValidId(questionId) && isSignedIn() && request.auth.uid == uid
             && request.resource.data.authorId == uid
             && request.resource.data.stem is string && request.resource.data.stem.size() <= 6000
@@ -96,7 +95,7 @@ service cloud.firestore {
 
       match /attempts/{attemptId} {
         allow get: if isValidId(attemptId) && isSignedIn() && (request.auth.uid == uid || isAdmin());
-        allow list: if isSignedIn() && request.auth.uid == uid && resource.data.ownerId == request.auth.uid;
+        allow list: if isSignedIn() && request.auth.uid == uid;
         allow create: if isValidId(attemptId) && isSignedIn() && request.auth.uid == uid
           && request.resource.data.keys().hasAll(['ownerId', 'examId', 'examTitle', 'subject', 'score', 'maxScore', 'part1Score', 'part2Score', 'part3Score', 'correctCount', 'totalCount', 'durationSeconds', 'createdAt'])
           && request.resource.data.keys().hasOnly(['ownerId', 'examId', 'examTitle', 'subject', 'score', 'maxScore', 'part1Score', 'part2Score', 'part3Score', 'correctCount', 'totalCount', 'durationSeconds', 'answersSummary', 'createdAt'])
@@ -110,8 +109,7 @@ service cloud.firestore {
       }
 
       match /wrongQuestions/{itemId} {
-        allow get: if isSignedIn() && request.auth.uid == uid;
-        allow list: if isSignedIn() && request.auth.uid == uid && resource.data.ownerId == request.auth.uid;
+        allow get, list: if isSignedIn() && request.auth.uid == uid;
         allow create: if isValidId(itemId) && isSignedIn() && request.auth.uid == uid
           && request.resource.data.ownerId == uid
           && request.resource.data.stem is string && request.resource.data.stem.size() <= 6000

@@ -7,10 +7,18 @@ import {
   type User,
 } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
-import firebaseConfig from '../firebase-applet-config.json';
+
+const firebaseConfig = {
+  apiKey: 'AIzaSyCwcLW0oxbciM5GSxaKkt4lgfcALw2eb8U',
+  authDomain: 'exam-simulation.firebaseapp.com',
+  projectId: 'exam-simulation',
+  storageBucket: 'exam-simulation.firebasestorage.app',
+  messagingSenderId: '149521462021',
+  appId: '1:149521462021:web:9555296e86c41bf127bd6c',
+};
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = getFirestore(app);
 export const auth = getAuth(app);
 
 export const ADMIN_EMAILS = ['nguyentrunghieu672007@gmail.com'];

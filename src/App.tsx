@@ -83,6 +83,7 @@ function MainApp() {
           await loadUserWorkspaceData(currentUser);
         } catch (err) {
           console.error('Failed to sync user workspace:', err);
+          showToast('Không thể đồng bộ dữ liệu từ Firebase. Vui lòng thử đăng nhập lại.');
         }
       } else {
         setCloudExams([]);

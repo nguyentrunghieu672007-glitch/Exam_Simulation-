@@ -143,9 +143,7 @@ export async function fetchExamQuestions(
       : exam.isPersonal && uid
         ? collection(db, 'users', uid, 'personalExams', exam.id, 'questions')
         : collection(db, 'exams', exam.id, 'questions');
-    const q = exam.isPersonal && uid && !isClassAssignment
-      ? query(colRef, where('authorId', '==', uid), orderBy('order', 'asc'), limit(120))
-      : query(colRef, orderBy('order', 'asc'), limit(120));
+    const q = query(colRef, orderBy('order', 'asc'), limit(120));
     const snap = await getDocs(q);
     return snap.docs.map((d) => ({
       ...(d.data() as Omit<ExamQuestion, 'id'>),
@@ -375,7 +373,6 @@ export async function fetchUserAttempts(uid: string): Promise<ExamAttemptRecord[
   try {
     const q = query(
       collection(db, 'users', uid, 'attempts'),
-      where('ownerId', '==', uid),
       orderBy('createdAt', 'desc'),
       limit(30),
     );
@@ -394,7 +391,6 @@ export async function fetchWrongQuestions(uid: string): Promise<WrongQuestionRec
   try {
     const q = query(
       collection(db, 'users', uid, 'wrongQuestions'),
-      where('ownerId', '==', uid),
       orderBy('updatedAt', 'desc'),
       limit(60),
     );

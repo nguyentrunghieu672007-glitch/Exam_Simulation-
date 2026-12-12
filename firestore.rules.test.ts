@@ -4,7 +4,7 @@ import fs from 'node:fs';
 // Security unit test runner verifying the Dirty Dozen adversarial payloads against firestore.rules
 export async function runSecurityTests() {
   const testEnv = await initializeTestEnvironment({
-    projectId: 'peak-wording-x6t0w',
+    projectId: 'exam-simulation',
     firestore: {
       rules: fs.readFileSync('firestore.rules', 'utf8'),
     },
