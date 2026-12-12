@@ -1,0 +1,6 @@
+{
+  "name": "LuyệnĐề THPT — Hệ thống Ôn tập & Thi thử Thông minh",
+  "description": "Nền tảng quản lý ôn tập, làm bài thi THPT Quốc Gia & cấp 3 chuẩn GDPT 2018 với bộ tách lọc đề thông minh, cắt hình từ đề bài và chấm điểm 3 dạng câu hỏi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

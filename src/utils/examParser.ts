@@ -1,0 +1,1288 @@
+import * as pdfjsLib from 'pdfjs-dist';
+import type {
+  Exam,
+  ExamGrade,
+  ExamGradingResult,
+  ExamQuestion,
+  FigureBox,
+  McqOption,
+  ParsedExamResponse,
+  QuestionGradeResult,
+  StudentAnswersMap,
+  TrueFalseStatement,
+  UploadedExamPage,
+} from '../types/exam';
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
+  'pdfjs-dist/build/pdf.worker.min.mjs',
+  import.meta.url,
+).toString();
+
+export function normalizeShortAnswer(value: string | undefined): string {
+  if (!value) return '';
+  return value.trim().replace(/,/g, '.').replace(/\s+/g, '');
+}
+
+export function isValidShortAnswerFormat(value: string): boolean {
+  if (!value) return true;
+  if (value.length > 4) return false;
+  return /^-?[\d.,]{1,4}$/.test(value);
+}
+
+export function cleanOptionPrefix(text: string): string {
+  return text
+    .replace(/^\s*(?:\*{0,2})[A-D](?:\*{0,2})\s*[.:)\]]\s*/i, '')
+    .trim();
+}
+
+export function cleanStatementPrefix(text: string): string {
+  return text
+    .replace(/^\s*(?:\*{0,2})[a-d](?:\*{0,2})\s*[.)\]]\s*/i, '')
+    .trim();
+}
+
+export function cleanStemPrefix(text: string): string {
+  return text
+    .replace(/^\s*(?:\*{0,2})(?:Câu|Bài)\s*\d{1,3}(?:\*{0,2})\s*[.:)\-]?\s*/i, '')
+    .trim();
+}
+
+export function getThpt2025MaxPoints(type: ExamQuestion['type']): number {
+  if (type === 'true_false') return 1.0;
+  if (type === 'short_answer') return 0.5;
+  return 0.25;
+}
+
+export function gradeExam(
+  questions: ExamQuestion[],
+  answers: StudentAnswersMap,
+): ExamGradingResult {
+  let part1Score = 0;
+  let part2Score = 0;
+  let part3Score = 0;
+  let maxScore = 0;
+  let correctCount = 0;
+  const perQuestion: Record<string, QuestionGradeResult> = {};
+
+  for (const q of questions) {
+    const ans = answers[q.id] || {};
+    // THPT 2025 strict scoring:
+    // Part I (ABCD): 0.25đ / question
+    // Part II (True/False): max 1.0đ (0 wrong: 1.0đ, 1 wrong: -0.5 -> 0.5đ, 2 wrong: -0.75 -> 0.25đ, 3 wrong: -0.9 -> 0.1đ, 4 wrong: 0đ)
+    // Part III (Short Answer): 0.5đ / question
+    const qMax = getThpt2025MaxPoints(q.type);
+    maxScore += qMax;
+
+    if (q.type === 'mcq') {
+      const isCorrect =
+        Boolean(q.correctOption) &&
+        Boolean(ans.mcqChoice) &&
+        ans.mcqChoice === q.correctOption;
+      const earned = isCorrect ? 0.25 : 0;
+      part1Score += earned;
+      if (isCorrect) correctCount += 1;
+      perQuestion[q.id] = {
+        questionId: q.id,
+        order: q.order,
+        part: q.part,
+        type: q.type,
+        earnedPoints: earned,
+        maxPoints: qMax,
+        isCorrect,
+      };
+    } else if (q.type === 'true_false') {
+      let subCorrect = 0;
+      const tfChoices = ans.tfChoices || {};
+      const totalStatements = Math.min(4, q.statements.length || 4);
+      for (const st of q.statements.slice(0, 4)) {
+        if (typeof tfChoices[st.id] === 'boolean' && tfChoices[st.id] === st.isTrue) {
+          subCorrect += 1;
+        }
+      }
+      const wrongSubCount = Math.max(0, totalStatements - subCorrect);
+      // THPT 2025 deduction rules:
+      // 0 wrong -> 1.0đ; 1 wrong (mất 0.5) -> 0.5đ; 2 wrong (mất 0.75) -> 0.25đ; 3 wrong (mất 0.9) -> 0.1đ; 4 wrong -> 0đ
+      const scoreByWrongCount: Record<number, number> = {
+        0: 1.0,
+        1: 0.5,
+        2: 0.25,
+        3: 0.1,
+        4: 0,
+      };
+      const earned = scoreByWrongCount[wrongSubCount] ?? 0;
+      const isCorrect = wrongSubCount === 0;
+      part2Score += earned;
+      if (isCorrect) correctCount += 1;
+      perQuestion[q.id] = {
+        questionId: q.id,
+        order: q.order,
+        part: q.part,
+        type: q.type,
+        earnedPoints: earned,
+        maxPoints: qMax,
+        isCorrect,
+        tfCorrectSubCount: subCorrect,
+        tfWrongSubCount: wrongSubCount,
+      };
+    } else {
+      const expected = normalizeShortAnswer(q.shortAnswer);
+      const actual = normalizeShortAnswer(ans.shortInput);
+      const isCorrect = Boolean(expected) && actual === expected;
+      const earned = isCorrect ? 0.5 : 0;
+      part3Score += earned;
+      if (isCorrect) correctCount += 1;
+      perQuestion[q.id] = {
+        questionId: q.id,
+        order: q.order,
+        part: q.part,
+        type: q.type,
+        earnedPoints: earned,
+        maxPoints: qMax,
+        isCorrect,
+      };
+    }
+  }
+
+  const totalScore = Number((part1Score + part2Score + part3Score).toFixed(2));
+  return {
+    totalScore,
+    maxScore: Number(maxScore.toFixed(2)),
+    part1Score: Number(part1Score.toFixed(2)),
+    part2Score: Number(part2Score.toFixed(2)),
+    part3Score: Number(part3Score.toFixed(2)),
+    correctCount,
+    totalCount: questions.length,
+    perQuestion,
+  };
+}
+
+/**
+ * Find the last valid ordered quartet of A., B., C., D. markers in a question block,
+ * ignoring false hits inside Vietnamese geometry text like "điểm A.", "đỉnh B.", "tại C.", "S.ABCD".
+ */
+function findOrderedMcqOptions(chunk: string): {
+  stemEndIndex: number;
+  options: McqOption[];
+} | null {
+  const markerRegex = /(?:^|\n|[ \t]{2,}|(?<=[.?!;:,)]\s))([A-D])\s*[.)](?=\s|\$|\\|\d|-)/g;
+  const candidates: Array<{ key: 'A' | 'B' | 'C' | 'D'; index: number; endIndex: number }> = [];
+
+  const geometryWordBefore =
+    /(?:điểm|đỉnh|tại|đoạn|cạnh|góc|tâm|đường|mặt|qua|từ|đến|chóp|vuông|hình|chữ|tam\s+giác|tứ\s+giác|S\.|[A-Z])\s*$/i;
+
+  let m: RegExpExecArray | null;
+  while ((m = markerRegex.exec(chunk)) !== null) {
+    const markerOffset = m.index + m[0].indexOf(m[1]);
+    const before = chunk.slice(Math.max(0, markerOffset - 24), markerOffset);
+    // Skip if preceded by Vietnamese geometry nouns (unless right after a newline)
+    const isStartOfLine = markerOffset === 0 || chunk[markerOffset - 1] === '\n';
+    if (!isStartOfLine && geometryWordBefore.test(before)) {
+      continue;
+    }
+    candidates.push({
+      key: m[1] as 'A' | 'B' | 'C' | 'D',
+      index: markerOffset,
+      endIndex: m.index + m[0].length,
+    });
+  }
+
+  // Pick the latest ordered A < B < C < D sequence
+  const dCands = candidates.filter((c) => c.key === 'D').reverse();
+  for (const d of dCands) {
+    const c = [...candidates]
+      .reverse()
+      .find((item) => item.key === 'C' && item.index < d.index);
+    if (!c) continue;
+    const b = [...candidates]
+      .reverse()
+      .find((item) => item.key === 'B' && item.index < c.index);
+    if (!b) continue;
+    const a = [...candidates]
+      .reverse()
+      .find((item) => item.key === 'A' && item.index < b.index);
+    if (!a) continue;
+
+    const options: McqOption[] = [
+      { key: 'A', text: cleanOptionPrefix(chunk.slice(a.endIndex, b.index)) },
+      { key: 'B', text: cleanOptionPrefix(chunk.slice(b.endIndex, c.index)) },
+      { key: 'C', text: cleanOptionPrefix(chunk.slice(c.endIndex, d.index)) },
+      { key: 'D', text: cleanOptionPrefix(chunk.slice(d.endIndex)) },
+    ];
+    return { stemEndIndex: a.index, options };
+  }
+
+  return null;
+}
+
+/**
+ * Find ordered a), b), c), d) statements for True/False Part II questions.
+ */
+function findOrderedTrueFalseStatements(chunk: string): {
+  stemEndIndex: number;
+  statements: Array<{ id: 'a' | 'b' | 'c' | 'd'; text: string }>;
+} | null {
+  const tfRegex = /(?:^|\n|\s)([a-d])\s*[.)]\s+/g;
+  const candidates: Array<{ id: 'a' | 'b' | 'c' | 'd'; index: number; endIndex: number }> = [];
+  let m: RegExpExecArray | null;
+  while ((m = tfRegex.exec(chunk)) !== null) {
+    const offset = m.index + m[0].indexOf(m[1]);
+    candidates.push({
+      id: m[1] as 'a' | 'b' | 'c' | 'd',
+      index: offset,
+      endIndex: m.index + m[0].length,
+    });
+  }
+
+  const dCands = candidates.filter((c) => c.id === 'd').reverse();
+  for (const d of dCands) {
+    const c = [...candidates]
+      .reverse()
+      .find((item) => item.id === 'c' && item.index < d.index);
+    if (!c) continue;
+    const b = [...candidates]
+      .reverse()
+      .find((item) => item.id === 'b' && item.index < c.index);
+    if (!b) continue;
+    const a = [...candidates]
+      .reverse()
+      .find((item) => item.id === 'a' && item.index < b.index);
+    if (!a) continue;
+
+    return {
+      stemEndIndex: a.index,
+      statements: [
+        { id: 'a', text: cleanStatementPrefix(chunk.slice(a.endIndex, b.index)) },
+        { id: 'b', text: cleanStatementPrefix(chunk.slice(b.endIndex, c.index)) },
+        { id: 'c', text: cleanStatementPrefix(chunk.slice(c.endIndex, d.index)) },
+        { id: 'd', text: cleanStatementPrefix(chunk.slice(d.endIndex)) },
+      ],
+    };
+  }
+  return null;
+}
+
+export function smartParseRawTextLocal(
+  rawText: string,
+  subjectHint = 'Toán',
+  gradeHint: ExamGrade = 'THPTQG',
+): ParsedExamResponse {
+  const lines = rawText.replace(/\r\n/g, '\n').split('\n');
+  const filteredNoise: string[] = [];
+  const cleanedLines: string[] = [];
+
+  const noisePatterns = [
+    /^\s*SỞ\s+GIÁO\s+DỤC/i,
+    /^\s*BỘ\s+GIÁO\s+DỤC/i,
+    /^\s*TRƯỜNG\s+THPT/i,
+    /^\s*KỲ\s+THI\s+/i,
+    /^\s*ĐỀ\s+(THI\s+)?CHÍNH\s+THỨC/i,
+    /^\s*ĐỀ\s+MINH\s+HỌA/i,
+    /^\s*Thời\s+gian\s+làm\s+bài/i,
+    /^\s*Họ\s*(và|,)?\s*tên\s+thí\s+sinh/i,
+    /^\s*Số\s+báo\s+danh/i,
+    /^\s*Mã\s+đề\s*(thi)?\s*[:\-]?\s*\d+/i,
+    /^\s*Trang\s+\d+\s*(\/\s*\d+)?\s*$/i,
+    /^\s*-{2,}\s*HẾT\s*-{2,}\s*$/i,
+    /^\s*Thí\s+sinh\s+không\s+được\s+sử\s+dụng/i,
+    /^\s*Giám\s+thị\s+không\s+giải\s+thích/i,
+    /^\s*={3,}\s*$/,
+  ];
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      cleanedLines.push('');
+      continue;
+    }
+    if (noisePatterns.some((rx) => rx.test(trimmed))) {
+      filteredNoise.push(trimmed);
+      continue;
+    }
+    cleanedLines.push(line);
+  }
+
+  const normalizedText = cleanedLines.join('\n');
+
+  // Parse answer key block at bottom if present
+  const answerKeyMap: Record<number, string> = {};
+  const keyMatch = normalizedText.match(/(?:ĐÁP\s+ÁN|BẢNG\s+ĐÁP\s+ÁN)[\s\S]*$/i);
+  let bodyText = normalizedText;
+  if (keyMatch && keyMatch.index !== undefined) {
+    const keySection = keyMatch[0];
+    bodyText = normalizedText.slice(0, keyMatch.index);
+    const pairRegex =
+      /(?:Câu\s*)?(\d{1,3})\s*[.:]\s*([A-D]|(?:[ĐSTF][-\s,/]*){4}|-?[\d.,]{1,4})/gi;
+    let m: RegExpExecArray | null;
+    while ((m = pairRegex.exec(keySection)) !== null) {
+      answerKeyMap[Number(m[1])] = m[2].trim();
+    }
+  }
+
+  // Track current part from headings
+  const partMarkers: Array<{ index: number; part: 'I' | 'II' | 'III' }> = [];
+  const partRegex = /PHẦN\s+(I{1,3})\b/gi;
+  let pm: RegExpExecArray | null;
+  while ((pm = partRegex.exec(bodyText)) !== null) {
+    partMarkers.push({ index: pm.index, part: pm[1].toUpperCase() as 'I' | 'II' | 'III' });
+  }
+
+  const questionChunks: Array<{ num: number; text: string; part: 'I' | 'II' | 'III' }> = [];
+  const qHeaderRegex = /(?:^|\n)\s*(?:\*{0,2})(?:Câu|Bài)\s+(\d{1,3})(?:\*{0,2})\s*[.:)]\s*/gi;
+  const matches: Array<{ index: number; endIndex: number; num: number }> = [];
+  let qm: RegExpExecArray | null;
+  while ((qm = qHeaderRegex.exec(bodyText)) !== null) {
+    matches.push({
+      index: qm.index,
+      endIndex: qm.index + qm[0].length,
+      num: Number(qm[1]),
+    });
+  }
+
+  for (let i = 0; i < matches.length; i++) {
+    const cur = matches[i];
+    const nextStart = i + 1 < matches.length ? matches[i + 1].index : bodyText.length;
+    const chunkText = bodyText
+      .slice(cur.endIndex, nextStart)
+      .replace(/PHẦN\s+I{1,3}[^\n]*/gi, '')
+      .trim();
+
+    let detectedPart: 'I' | 'II' | 'III' = 'I';
+    for (const marker of partMarkers) {
+      if (marker.index <= cur.index) {
+        detectedPart = marker.part;
+      }
+    }
+    questionChunks.push({ num: cur.num, text: chunkText, part: detectedPart });
+  }
+
+  const seenStems = new Set<string>();
+  const questions: ParsedExamResponse['questions'] = [];
+
+  for (const chunk of questionChunks) {
+    const rawChunk = chunk.text;
+    if (!rawChunk) continue;
+
+    const tfParsed = findOrderedTrueFalseStatements(rawChunk);
+    const mcqParsed = findOrderedMcqOptions(rawChunk);
+
+    if (chunk.part === 'II' || (tfParsed && !mcqParsed)) {
+      const stem = cleanStemPrefix(
+        tfParsed ? rawChunk.slice(0, tfParsed.stemEndIndex) : rawChunk,
+      );
+      const dedupKey = stem.toLowerCase().slice(0, 80);
+      if (seenStems.has(dedupKey)) {
+        filteredNoise.push(`Câu trùng lặp: ${stem.slice(0, 50)}...`);
+        continue;
+      }
+      seenStems.add(dedupKey);
+
+      const keyStr = (answerKeyMap[chunk.num] || '').toUpperCase().replace(/[^ĐSTF]/g, '');
+      const statements: TrueFalseStatement[] = (['a', 'b', 'c', 'd'] as const).map(
+        (id, idx) => {
+          const text = tfParsed?.statements.find((s) => s.id === id)?.text || '';
+          const ch = keyStr[idx];
+          return {
+            id,
+            text,
+            isTrue: ch === 'Đ' || ch === 'T',
+          };
+        },
+      );
+
+      const missingCount = statements.filter((s) => !s.text).length;
+      questions.push({
+        order: questions.length + 1,
+        part: 'II',
+        type: 'true_false',
+        stem,
+        options: [],
+        statements,
+        hasFigure: /(hình\s*(vẽ|bên|sau|\d)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
+        qualityWarning:
+          missingCount > 0 ? `Thiếu ${missingCount} mệnh đề Đúng/Sai` : undefined,
+      });
+    } else if (mcqParsed && chunk.part !== 'III') {
+      const stem = cleanStemPrefix(rawChunk.slice(0, mcqParsed.stemEndIndex));
+      const dedupKey = stem.toLowerCase().slice(0, 80);
+      if (seenStems.has(dedupKey)) {
+        filteredNoise.push(`Câu trùng lặp: ${stem.slice(0, 50)}...`);
+        continue;
+      }
+      seenStems.add(dedupKey);
+
+      const rawAns = (answerKeyMap[chunk.num] || '').toUpperCase();
+      const correctOption = (['A', 'B', 'C', 'D'].includes(rawAns) ? rawAns : '') as
+        | 'A'
+        | 'B'
+        | 'C'
+        | 'D'
+        | '';
+
+      const missingOpts = mcqParsed.options.filter((o) => !o.text).length;
+      questions.push({
+        order: questions.length + 1,
+        part: 'I',
+        type: 'mcq',
+        stem,
+        options: mcqParsed.options,
+        correctOption,
+        statements: [],
+        hasFigure: /(hình\s*(vẽ|bên|sau|\d)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
+        qualityWarning:
+          missingOpts > 0
+            ? `Thiếu ${missingOpts} đáp án A/B/C/D`
+            : !correctOption
+              ? 'Chưa có đáp án đúng'
+              : undefined,
+      });
+    } else {
+      // Short answer (Phần III)
+      let stem = cleanStemPrefix(rawChunk);
+      let shortAnswer = (answerKeyMap[chunk.num] || '').slice(0, 4);
+      const inlineAns = rawChunk.match(/(?:Đáp\s*(?:án|số)|Trả\s*lời)\s*[:=]\s*(-?[\d.,]{1,4})/i);
+      if (inlineAns) {
+        shortAnswer = inlineAns[1].trim().slice(0, 4);
+        stem = cleanStemPrefix(rawChunk.replace(inlineAns[0], ''));
+      }
+      const dedupKey = stem.toLowerCase().slice(0, 80);
+      if (seenStems.has(dedupKey)) {
+        filteredNoise.push(`Câu trùng lặp: ${stem.slice(0, 50)}...`);
+        continue;
+      }
+      seenStems.add(dedupKey);
+
+      questions.push({
+        order: questions.length + 1,
+        part: 'III',
+        type: 'short_answer',
+        stem,
+        options: [],
+        statements: [],
+        shortAnswer,
+        hasFigure: /(hình\s*(vẽ|bên|sau|\d)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
+        qualityWarning: !shortAnswer ? 'Chưa có đáp án trả lời ngắn' : undefined,
+      });
+    }
+  }
+
+  return {
+    examTitle: `Đề kiểm tra ${subjectHint} — Tách lọc tự động`,
+    subject: subjectHint,
+    grade: gradeHint,
+    durationMinutes: 90,
+    filteredNoise,
+    questions,
+  };
+}
+
+function createDownscaledAiBase64(
+  sourceCanvas: HTMLCanvasElement,
+  maxDim = 1152,
+  quality = 0.76,
+): string {
+  const longest = Math.max(sourceCanvas.width, sourceCanvas.height);
+  if (longest <= maxDim) {
+    return sourceCanvas.toDataURL('image/jpeg', quality).split(',')[1] || '';
+  }
+  const scale = maxDim / longest;
+  const aiCanvas = document.createElement('canvas');
+  aiCanvas.width = Math.round(sourceCanvas.width * scale);
+  aiCanvas.height = Math.round(sourceCanvas.height * scale);
+  const aiCtx = aiCanvas.getContext('2d');
+  if (!aiCtx) {
+    return sourceCanvas.toDataURL('image/jpeg', quality).split(',')[1] || '';
+  }
+  aiCtx.fillStyle = '#ffffff';
+  aiCtx.fillRect(0, 0, aiCanvas.width, aiCanvas.height);
+  aiCtx.drawImage(sourceCanvas, 0, 0, aiCanvas.width, aiCanvas.height);
+  return aiCanvas.toDataURL('image/jpeg', quality).split(',')[1] || '';
+}
+
+/**
+ * Convert uploaded image files or multi-page PDF files into crisp local JPEG page canvases
+ * for accurate cropping plus lightweight aiBase64 payloads for fast Gemini Vision inference.
+ */
+export async function filesToExamPages(files: FileList | File[]): Promise<UploadedExamPage[]> {
+  const pages: UploadedExamPage[] = [];
+  const fileArray = Array.from(files);
+
+  for (const file of fileArray) {
+    if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+      const arrayBuffer = await file.arrayBuffer();
+      const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+      const maxPages = Math.min(pdf.numPages, 12);
+      for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
+        const page = await pdf.getPage(pageNum);
+        const viewport = page.getViewport({ scale: 1.8 });
+        const canvas = document.createElement('canvas');
+        canvas.width = viewport.width;
+        canvas.height = viewport.height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) continue;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+        const base64 = dataUrl.split(',')[1] || '';
+        const aiBase64 = createDownscaledAiBase64(canvas);
+        pages.push({
+          pageIndex: pages.length,
+          label: `${file.name} · Trang ${pageNum}`,
+          dataUrl,
+          base64,
+          aiBase64,
+          mimeType: 'image/jpeg',
+          width: canvas.width,
+          height: canvas.height,
+        });
+      }
+    } else if (file.type.startsWith('image/')) {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(new Error('Không thể đọc ảnh'));
+        reader.readAsDataURL(file);
+      });
+      const img = await loadImage(dataUrl);
+      const maxDim = 1800;
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      }
+      const compressed = canvas.toDataURL('image/jpeg', 0.88);
+      const base64 = compressed.split(',')[1] || '';
+      const aiBase64 = createDownscaledAiBase64(canvas);
+      pages.push({
+        pageIndex: pages.length,
+        label: file.name,
+        dataUrl: compressed,
+        base64,
+        aiBase64,
+        mimeType: 'image/jpeg',
+        width: canvas.width,
+        height: canvas.height,
+      });
+    }
+  }
+  return pages;
+}
+
+const decodedImageCache = new Map<string, Promise<HTMLImageElement>>();
+
+export function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = (e) => reject(e);
+    img.src = src;
+  });
+}
+
+function loadImageCached(src: string): Promise<HTMLImageElement> {
+  const existing = decodedImageCache.get(src);
+  if (existing) return existing;
+  if (decodedImageCache.size >= 16) {
+    const firstKey = decodedImageCache.keys().next().value;
+    if (firstKey) decodedImageCache.delete(firstKey);
+  }
+  const promise = loadImage(src).catch((err) => {
+    decodedImageCache.delete(src);
+    throw err;
+  });
+  decodedImageCache.set(src, promise);
+  return promise;
+}
+
+/**
+ * Crop a figure region { ymin, xmin, ymax, xmax } (0..1000 normalized) from an uploaded exam page
+ * and compress it cleanly to stay safely under Firestore document size limits.
+ */
+export async function cropFigureFromPage(
+  pageDataUrl: string,
+  box: FigureBox,
+): Promise<string> {
+  const img = await loadImageCached(pageDataUrl);
+
+  const ymin = Math.max(0, Math.min(990, box.ymin));
+  const xmin = Math.max(0, Math.min(990, box.xmin));
+  const ymax = Math.max(ymin + 10, Math.min(1000, box.ymax));
+  const xmax = Math.max(xmin + 10, Math.min(1000, box.xmax));
+
+  // Small safety margin (1.2% of image dimensions) so vertex labels/axis arrows aren't clipped
+  const padX = Math.round(img.width * 0.012);
+  const padY = Math.round(img.height * 0.012);
+
+  const sx = Math.max(0, Math.floor((xmin / 1000) * img.width) - padX);
+  const sy = Math.max(0, Math.floor((ymin / 1000) * img.height) - padY);
+  const ex = Math.min(img.width, Math.ceil((xmax / 1000) * img.width) + padX);
+  const ey = Math.min(img.height, Math.ceil((ymax / 1000) * img.height) + padY);
+
+  const sw = Math.max(24, ex - sx);
+  const sh = Math.max(24, ey - sy);
+
+  const maxOutWidth = 840;
+  const scale = Math.min(1, maxOutWidth / sw);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(sw * scale);
+  canvas.height = Math.round(sh * scale);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return pageDataUrl;
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', 0.88);
+}
+
+export async function compressQuestionImage(file: File): Promise<string> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Không thể đọc hình ảnh'));
+    reader.readAsDataURL(file);
+  });
+  const img = await loadImage(dataUrl);
+  const maxDim = 840;
+  const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(img.width * scale);
+  canvas.height = Math.round(img.height * scale);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return dataUrl;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', 0.86);
+}
+
+export function buildExamSummaryCounts(questions: ExamQuestion[]) {
+  const part1Count = questions.filter((q) => q.part === 'I').length;
+  const part2Count = questions.filter((q) => q.part === 'II').length;
+  const part3Count = questions.filter((q) => q.part === 'III').length;
+  return {
+    totalQuestions: questions.length,
+    part1Count,
+    part2Count,
+    part3Count,
+  };
+}
+
+export function getGradeLabel(grade: Exam['grade']): string {
+  switch (grade) {
+    case '10':
+      return 'Lớp 10';
+    case '11':
+      return 'Lớp 11';
+    case '12':
+      return 'Lớp 12';
+    case 'THPTQG':
+      return 'Thi thử THPT QG';
+    default:
+      return grade;
+  }
+}
+
+export interface ParsedAnswerKeyEntry {
+  part: 'I' | 'II' | 'III' | 'AUTO';
+  questionNumber: number;
+  mcqOption?: 'A' | 'B' | 'C' | 'D';
+  tfBooleans?: [boolean, boolean, boolean, boolean];
+  shortAnswer?: string;
+}
+
+/**
+ * Parse raw pasted answer key text locally in all common Vietnamese formats:
+ * - "1.A 2.B 3.C" or "1A 2B 3C"
+ * - "Phần I ... Phần II: Câu 1: Đ-S-Đ-Đ ... Phần III: Câu 1: -1,5"
+ * - "1: a) Đ, b) S, c) Đ, d) S"
+ */
+export function parseAnswerKeyLocal(rawText: string): ParsedAnswerKeyEntry[] {
+  const entries: ParsedAnswerKeyEntry[] = [];
+  const text = rawText.replace(/\r\n/g, '\n');
+
+  // Split into sections if PHẦN I / II / III headings exist
+  const sectionRegex = /PHẦN\s+(I{1,3})\b/gi;
+  const markers: Array<{ index: number; part: 'I' | 'II' | 'III' }> = [];
+  let sm: RegExpExecArray | null;
+  while ((sm = sectionRegex.exec(text)) !== null) {
+    markers.push({ index: sm.index, part: sm[1].toUpperCase() as 'I' | 'II' | 'III' });
+  }
+
+  const slices: Array<{ part: 'I' | 'II' | 'III' | 'AUTO'; content: string }> = [];
+  if (markers.length === 0) {
+    slices.push({ part: 'AUTO', content: text });
+  } else {
+    if (markers[0].index > 0) {
+      slices.push({ part: 'AUTO', content: text.slice(0, markers[0].index) });
+    }
+    for (let i = 0; i < markers.length; i++) {
+      const start = markers[i].index;
+      const end = i + 1 < markers.length ? markers[i + 1].index : text.length;
+      slices.push({ part: markers[i].part, content: text.slice(start, end) });
+    }
+  }
+
+  for (const slice of slices) {
+    const content = slice.content;
+
+    // 1. Check verbose a) Đ, b) S, c) Đ, d) S per Câu X
+    const tfVerboseRegex =
+      /(?:Câu\s*)?(\d{1,3})\s*[.:)]\s*(?:a\)\s*([ĐSTF])[^\nb]*?b\)\s*([ĐSTF])[^\nc]*?c\)\s*([ĐSTF])[^\nd]*?d\)\s*([ĐSTF]))/gi;
+    const handledVerboseNums = new Set<number>();
+    let vm: RegExpExecArray | null;
+    while ((vm = tfVerboseRegex.exec(content)) !== null) {
+      const num = Number(vm[1]);
+      handledVerboseNums.add(num);
+      const toBool = (ch: string) => ch.toUpperCase() === 'Đ' || ch.toUpperCase() === 'T';
+      entries.push({
+        part: slice.part === 'AUTO' ? 'II' : slice.part,
+        questionNumber: num,
+        tfBooleans: [toBool(vm[2]), toBool(vm[3]), toBool(vm[4]), toBool(vm[5])],
+      });
+    }
+
+    // 2. Compact token pairs: "1.A", "1A", "1: Đ-S-Đ-Đ", "1: ĐĐSS", "1: -1,5"
+    const pairRegex =
+      /(?:Câu\s*)?(\d{1,3})\s*(?:[.:)\-]\s*|\s+)(?:([ĐSTF](?:\s*[-–,/]\s*[ĐSTF]){3}|[ĐSTF]{4})|([A-D])(?![a-zA-Z0-9])|(-?\d+(?:[.,]\d+)?))/gi;
+    let pm: RegExpExecArray | null;
+    while ((pm = pairRegex.exec(content)) !== null) {
+      const num = Number(pm[1]);
+      if (handledVerboseNums.has(num)) continue;
+
+      if (pm[2]) {
+        const chars = pm[2].toUpperCase().replace(/[^ĐSTF]/g, '');
+        if (chars.length === 4) {
+          const toBool = (c: string) => c === 'Đ' || c === 'T';
+          entries.push({
+            part: slice.part === 'AUTO' ? 'II' : slice.part,
+            questionNumber: num,
+            tfBooleans: [
+              toBool(chars[0]),
+              toBool(chars[1]),
+              toBool(chars[2]),
+              toBool(chars[3]),
+            ],
+          });
+        }
+      } else if (pm[3]) {
+        entries.push({
+          part: slice.part === 'AUTO' ? 'I' : slice.part,
+          questionNumber: num,
+          mcqOption: pm[3].toUpperCase() as 'A' | 'B' | 'C' | 'D',
+        });
+      } else if (pm[4]) {
+        entries.push({
+          part: slice.part === 'AUTO' ? 'III' : slice.part,
+          questionNumber: num,
+          shortAnswer: pm[4].slice(0, 4),
+        });
+      }
+    }
+  }
+
+  return entries;
+}
+
+export function applyAnswerKeyToQuestions(
+  questions: ExamQuestion[],
+  entries: ParsedAnswerKeyEntry[],
+  numberingMode: 'smart' | 'continuous' | 'per_part' = 'smart',
+): { updated: ExamQuestion[]; matchedCount: number } {
+  const part1 = questions.filter((q) => q.part === 'I');
+  const part2 = questions.filter((q) => q.part === 'II');
+  const part3 = questions.filter((q) => q.part === 'III');
+
+  const updates = new Map<string, Partial<ExamQuestion>>();
+
+  for (const entry of entries) {
+    let target: ExamQuestion | undefined;
+
+    if (numberingMode === 'continuous') {
+      target = questions.find((q) => q.order === entry.questionNumber);
+    } else if (numberingMode === 'per_part') {
+      if (entry.part === 'I' || entry.mcqOption) {
+        target = part1[entry.questionNumber - 1];
+      } else if (entry.part === 'II' || entry.tfBooleans) {
+        target = part2[entry.questionNumber - 1];
+      } else if (entry.part === 'III' || entry.shortAnswer !== undefined) {
+        target = part3[entry.questionNumber - 1];
+      }
+    } else {
+      // 'smart': Prefer explicit part match first, then global order if types match, then part index fallback
+      if (entry.part === 'I') {
+        target = part1[entry.questionNumber - 1] || questions.find((q) => q.order === entry.questionNumber && q.type === 'mcq');
+      } else if (entry.part === 'II') {
+        target = part2[entry.questionNumber - 1] || questions.find((q) => q.order === entry.questionNumber && q.type === 'true_false');
+      } else if (entry.part === 'III') {
+        target = part3[entry.questionNumber - 1] || questions.find((q) => q.order === entry.questionNumber && q.type === 'short_answer');
+      } else {
+        const byOrder = questions.find((q) => q.order === entry.questionNumber);
+        if (
+          byOrder &&
+          ((entry.mcqOption && byOrder.type === 'mcq') ||
+            (entry.tfBooleans && byOrder.type === 'true_false') ||
+            (entry.shortAnswer !== undefined && byOrder.type === 'short_answer'))
+        ) {
+          target = byOrder;
+        } else if (entry.mcqOption) {
+          target = part1[entry.questionNumber - 1];
+        } else if (entry.tfBooleans) {
+          target = part2[entry.questionNumber - 1];
+        } else if (entry.shortAnswer !== undefined) {
+          target = part3[entry.questionNumber - 1];
+        }
+      }
+    }
+
+    if (!target) continue;
+
+    if (target.type === 'mcq' && entry.mcqOption) {
+      updates.set(target.id, { correctOption: entry.mcqOption });
+    } else if (target.type === 'true_false' && entry.tfBooleans?.length === 4) {
+      updates.set(target.id, {
+        statements: target.statements.map((st, idx) => ({
+          ...st,
+          isTrue: Boolean(entry.tfBooleans?.[idx]),
+        })),
+      });
+    } else if (target.type === 'short_answer' && entry.shortAnswer !== undefined) {
+      updates.set(target.id, { shortAnswer: entry.shortAnswer.slice(0, 4) });
+    }
+  }
+
+  const updated = questions.map((q) => {
+    const patch = updates.get(q.id);
+    if (!patch) return q;
+    return { ...q, ...patch, qualityWarning: undefined };
+  });
+
+  return { updated, matchedCount: updates.size };
+}
+
+interface BraceReadResult {
+  content: string;
+  endIndex: number;
+}
+
+function readOptionalBracketArg(src: string, startIdx: number): number {
+  let i = startIdx;
+  while (i < src.length && /\s/.test(src[i])) i++;
+  if (src[i] !== '[') return i;
+  let depth = 0;
+  while (i < src.length) {
+    if (src[i] === '\\' && i + 1 < src.length) {
+      i += 2;
+      continue;
+    }
+    if (src[i] === '[') depth++;
+    else if (src[i] === ']') {
+      depth--;
+      if (depth === 0) return i + 1;
+    }
+    i++;
+  }
+  return startIdx;
+}
+
+function readBalancedBraces(src: string, startIdx: number): BraceReadResult | null {
+  let i = startIdx;
+  while (i < src.length && /\s/.test(src[i])) i++;
+  if (src[i] !== '{') return null;
+
+  let depth = 0;
+  const contentStart = i + 1;
+  while (i < src.length) {
+    if (src[i] === '\\' && i + 1 < src.length) {
+      i += 2;
+      continue;
+    }
+    if (src[i] === '{') {
+      depth++;
+    } else if (src[i] === '}') {
+      depth--;
+      if (depth === 0) {
+        return {
+          content: src.slice(contentStart, i),
+          endIndex: i + 1,
+        };
+      }
+    }
+    i++;
+  }
+  return null;
+}
+
+function stripLatexComments(src: string): string {
+  return src
+    .split('\n')
+    .map((line) => {
+      let out = '';
+      for (let i = 0; i < line.length; i++) {
+        if (line[i] === '%' && (i === 0 || line[i - 1] !== '\\')) {
+          break;
+        }
+        out += line[i];
+      }
+      return out;
+    })
+    .join('\n');
+}
+
+function unwrapSimpleTextCommand(src: string, cmd: string): string {
+  let result = src;
+  const needle = `\\${cmd}`;
+  let searchFrom = 0;
+  while (true) {
+    const idx = result.indexOf(needle, searchFrom);
+    if (idx === -1) break;
+    const afterCmd = result[idx + needle.length];
+    if (afterCmd && /[a-zA-Z]/.test(afterCmd)) {
+      searchFrom = idx + needle.length;
+      continue;
+    }
+    const arg = readBalancedBraces(result, idx + needle.length);
+    if (!arg) {
+      searchFrom = idx + needle.length;
+      continue;
+    }
+    result = result.slice(0, idx) + arg.content + result.slice(arg.endIndex);
+    searchFrom = idx;
+  }
+  return result;
+}
+
+function normalizeLatexFragment(raw: string): string {
+  let s = raw
+    .replace(/\\\[([\s\S]*?)\\\]/g, (_m, inner) => `$$${inner}$$`)
+    .replace(/\\\(([\s\S]*?)\\\)/g, (_m, inner) => `$${inner}$`)
+    .replace(/\\begin\{align\*?\}([\s\S]*?)\\end\{align\*?\}/g, (_m, inner) => `$$\\begin{aligned}${inner}\\end{aligned}$$`)
+    .replace(/\\begin\{eqnarray\*?\}([\s\S]*?)\\end\{eqnarray\*?\}/g, (_m, inner) => `$$\\begin{aligned}${inner}\\end{aligned}$$`)
+    .replace(/\\noindent\b/g, '')
+    .replace(/\\allowdisplaybreaks\b/g, '')
+    .replace(/\\newline\b/g, '\n')
+    .replace(/\\par\b/g, '\n')
+    .replace(/\\hfill\b/g, ' ')
+    .replace(/\\vspace\*?\{[^}]*\}/g, '')
+    .replace(/\\hspace\*?\{[^}]*\}/g, ' ')
+    .replace(/\\textcircled\{([^}]*)\}/g, '$1');
+
+  for (const cmd of ['textbf', 'textit', 'emph', 'underline', 'textrm', 'mbox']) {
+    s = unwrapSimpleTextCommand(s, cmd);
+  }
+
+  // Replace standalone LaTeX line breaks \\ outside math/matrices
+  s = s.replace(/\\begin\{center\}([\s\S]*?)\\end\{center\}/g, '$1');
+  s = s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  return s;
+}
+
+function extractCommandArgs(
+  src: string,
+  commandNames: string[],
+  argCount: number,
+): { args: string[]; cleanedSrc: string } | null {
+  for (const cmd of commandNames) {
+    const regex = new RegExp(`\\\\${cmd}(?![a-zA-Z])`);
+    const match = regex.exec(src);
+    if (!match) continue;
+
+    let cursor = match.index + match[0].length;
+    cursor = readOptionalBracketArg(src, cursor);
+    const args: string[] = [];
+    let valid = true;
+
+    for (let k = 0; k < argCount; k++) {
+      const read = readBalancedBraces(src, cursor);
+      if (!read) {
+        valid = false;
+        break;
+      }
+      args.push(read.content);
+      cursor = read.endIndex;
+    }
+
+    if (valid) {
+      const cleanedSrc = (src.slice(0, match.index) + '\n' + src.slice(cursor)).trim();
+      return { args, cleanedSrc };
+    }
+  }
+  return null;
+}
+
+/**
+ * Parse a pasted LaTeX exam source (.tex / ex_test \begin{ex}...\end{ex} or mixed LaTeX text)
+ * into clean GDPT 2018 structured questions with math formatting preserved.
+ */
+export function parseLatexExamLocal(
+  rawLatex: string,
+  subjectHint = 'Toán',
+  gradeHint: ExamGrade = 'THPTQG',
+): ParsedExamResponse {
+  const filteredNoise: string[] = [];
+  let source = stripLatexComments(rawLatex.replace(/\r\n/g, '\n'));
+
+  // Strip LaTeX preamble if full document was pasted
+  const beginDocIdx = source.indexOf('\\begin{document}');
+  if (beginDocIdx !== -1) {
+    filteredNoise.push('Đã lọc phần khai báo LaTeX (\\documentclass / \\usepackage preamble)');
+    source = source.slice(beginDocIdx + '\\begin{document}'.length);
+  }
+  const endDocIdx = source.indexOf('\\end{document}');
+  if (endDocIdx !== -1) {
+    source = source.slice(0, endDocIdx);
+  }
+
+  // Detect ex_test question environments: \begin{ex}...\end{ex} or \begin{bt}...\end{bt}
+  const exEnvRegex = /\\begin\{(ex|bt|cau)\}([\s\S]*?)\\end\{\1\}/gi;
+  const exMatches: Array<{ index: number; body: string }> = [];
+  let em: RegExpExecArray | null;
+  while ((em = exEnvRegex.exec(source)) !== null) {
+    exMatches.push({ index: em.index, body: em[2] });
+  }
+
+  // If no \begin{ex} blocks, clean LaTeX wrappers and delegate to smartParseRawTextLocal
+  if (exMatches.length === 0) {
+    const cleaned = normalizeLatexFragment(
+      source
+        .replace(/\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}/gi, ' [Hình vẽ minh họa] ')
+        .replace(/\\includegraphics(?:\[[^\]]*\])?\{[^}]*\}/gi, ' [Hình vẽ minh họa] ')
+        .replace(/\\(?:section|subsection|subsubsection)\*?\{([^}]*)\}/gi, '\n$1\n'),
+    );
+    const fallback = smartParseRawTextLocal(cleaned, subjectHint, gradeHint);
+    return {
+      ...fallback,
+      examTitle: `Đề ${subjectHint} — Tạo từ mẫu LaTeX`,
+      filteredNoise: [...filteredNoise, ...fallback.filteredNoise],
+    };
+  }
+
+  // Track PHẦN I / II / III markers
+  const partMarkers: Array<{ index: number; part: 'I' | 'II' | 'III' }> = [];
+  const partRegex = /(?:PHẦN|Phần)\s+(I{1,3})\b/g;
+  let pm: RegExpExecArray | null;
+  while ((pm = partRegex.exec(source)) !== null) {
+    partMarkers.push({ index: pm.index, part: pm[1].toUpperCase() as 'I' | 'II' | 'III' });
+  }
+
+  const questions: ParsedExamResponse['questions'] = [];
+  const seenStems = new Set<string>();
+
+  for (const item of exMatches) {
+    let block = item.body;
+    let detectedPart: 'I' | 'II' | 'III' | undefined;
+    for (const m of partMarkers) {
+      if (m.index <= item.index) detectedPart = m.part;
+    }
+
+    // 1. Extract \loigiai{...}
+    let explanation = '';
+    const lg = extractCommandArgs(block, ['loigiai'], 1);
+    if (lg) {
+      explanation = normalizeLatexFragment(
+        lg.args[0]
+          .replace(/\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}/gi, '')
+          .replace(/\\includegraphics(?:\[[^\]]*\])?\{[^}]*\}/gi, ''),
+      );
+      block = lg.cleanedSrc;
+    }
+
+    // 2. Detect TikZ / includegraphics figures
+    let hasFigure =
+      /\\begin\{tikzpicture\}|\\includegraphics|\\tkzTabInit/i.test(block);
+
+    // 3. Unwrap \immini{stem+choices}{figure}
+    const immini = extractCommandArgs(block, ['immini', 'imminiL', 'imminiR'], 2);
+    if (immini) {
+      if (/tikzpicture|includegraphics|tkzTab/i.test(immini.args[1])) {
+        hasFigure = true;
+      }
+      block = (immini.args[0] + '\n' + immini.cleanedSrc).trim();
+    }
+
+    // Remove raw TikZ / graphics code from stem text
+    block = block
+      .replace(/\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}/gi, '')
+      .replace(/\\includegraphics(?:\[[^\]]*\])?\{[^}]*\}/gi, '')
+      .replace(/\\begin\{center\}[\s\S]*?\\tkzTabInit[\s\S]*?\\end\{center\}/gi, '');
+
+    // 4. Extract \choiceTF / \choiceTFt (Part II True/False)
+    const tfCmd = extractCommandArgs(block, ['choiceTF', 'choiceTFt', 'choiceTFp'], 4);
+    if (tfCmd) {
+      const stem = cleanStemPrefix(normalizeLatexFragment(tfCmd.cleanedSrc));
+      const dedupKey = stem.toLowerCase().slice(0, 80);
+      if (seenStems.has(dedupKey)) {
+        filteredNoise.push(`Câu trùng lặp: ${stem.slice(0, 45)}...`);
+        continue;
+      }
+      seenStems.add(dedupKey);
+
+      const statements: TrueFalseStatement[] = (['a', 'b', 'c', 'd'] as const).map((id, i) => {
+        const rawOpt = tfCmd.args[i] || '';
+        const isTrue = /\\True(?![a-zA-Z])/.test(rawOpt);
+        const text = cleanStatementPrefix(
+          normalizeLatexFragment(rawOpt.replace(/\\True(?![a-zA-Z])/g, '')),
+        );
+        return { id, text, isTrue };
+      });
+
+      questions.push({
+        order: questions.length + 1,
+        part: 'II',
+        type: 'true_false',
+        stem,
+        options: [],
+        statements,
+        explanation,
+        hasFigure: hasFigure || /(hình\s*(vẽ|bên|sau)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
+        qualityWarning: hasFigure
+          ? 'Câu LaTeX có hình vẽ — hãy dán ảnh (Ctrl+V) hoặc cắt hình cho câu này.'
+          : undefined,
+      });
+      continue;
+    }
+
+    // 5. Extract \choice (Part I MCQ)
+    const mcqCmd = extractCommandArgs(block, ['choice'], 4);
+    if (mcqCmd) {
+      const stem = cleanStemPrefix(normalizeLatexFragment(mcqCmd.cleanedSrc));
+      const dedupKey = stem.toLowerCase().slice(0, 80);
+      if (seenStems.has(dedupKey)) {
+        filteredNoise.push(`Câu trùng lặp: ${stem.slice(0, 45)}...`);
+        continue;
+      }
+      seenStems.add(dedupKey);
+
+      let correctOption: 'A' | 'B' | 'C' | 'D' | '' = '';
+      const keys = ['A', 'B', 'C', 'D'] as const;
+      const options: McqOption[] = keys.map((key, i) => {
+        const rawOpt = mcqCmd.args[i] || '';
+        if (/\\True(?![a-zA-Z])/.test(rawOpt)) {
+          correctOption = key;
+        }
+        const text = cleanOptionPrefix(
+          normalizeLatexFragment(rawOpt.replace(/\\True(?![a-zA-Z])/g, '')),
+        );
+        return { key, text };
+      });
+
+      questions.push({
+        order: questions.length + 1,
+        part: 'I',
+        type: 'mcq',
+        stem,
+        options,
+        correctOption,
+        statements: [],
+        explanation,
+        hasFigure: hasFigure || /(hình\s*(vẽ|bên|sau)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
+        qualityWarning: hasFigure
+          ? 'Câu LaTeX có hình vẽ — hãy dán ảnh (Ctrl+V) hoặc cắt hình cho câu này.'
+          : undefined,
+      });
+      continue;
+    }
+
+    // 6. Extract \shortans (Part III Short Answer)
+    const shortCmd = extractCommandArgs(block, ['shortans', 'shortanswer'], 1);
+    if (shortCmd || detectedPart === 'III') {
+      const rawAns = shortCmd ? shortCmd.args[0] : '';
+      const shortAnswer = rawAns
+        .replace(/\$+/g, '')
+        .replace(/[^0-9.,-]/g, '')
+        .slice(0, 4);
+      const stem = cleanStemPrefix(
+        normalizeLatexFragment(shortCmd ? shortCmd.cleanedSrc : block),
+      );
+      const dedupKey = stem.toLowerCase().slice(0, 80);
+      if (seenStems.has(dedupKey)) {
+        filteredNoise.push(`Câu trùng lặp: ${stem.slice(0, 45)}...`);
+        continue;
+      }
+      seenStems.add(dedupKey);
+
+      questions.push({
+        order: questions.length + 1,
+        part: 'III',
+        type: 'short_answer',
+        stem,
+        options: [],
+        statements: [],
+        shortAnswer,
+        explanation,
+        hasFigure: hasFigure || /(hình\s*(vẽ|bên|sau)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
+        qualityWarning: hasFigure
+          ? 'Câu LaTeX có hình vẽ — hãy dán ảnh (Ctrl+V) hoặc cắt hình cho câu này.'
+          : undefined,
+      });
+      continue;
+    }
+
+    // 7. Fallback inside \begin{ex}: check plain text A/B/C/D or a/b/c/d
+    const normalizedBlock = normalizeLatexFragment(block);
+    const tfFallback = findOrderedTrueFalseStatements(normalizedBlock);
+    const mcqFallback = findOrderedMcqOptions(normalizedBlock);
+
+    if (detectedPart === 'II' || (tfFallback && !mcqFallback)) {
+      const stem = cleanStemPrefix(
+        tfFallback ? normalizedBlock.slice(0, tfFallback.stemEndIndex) : normalizedBlock,
+      );
+      questions.push({
+        order: questions.length + 1,
+        part: 'II',
+        type: 'true_false',
+        stem,
+        options: [],
+        statements: (['a', 'b', 'c', 'd'] as const).map((id) => ({
+          id,
+          text: tfFallback?.statements.find((s) => s.id === id)?.text || '',
+          isTrue: false,
+        })),
+        explanation,
+        hasFigure: hasFigure || /(hình\s*(vẽ|bên|sau)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
+      });
+    } else if (mcqFallback) {
+      const stem = cleanStemPrefix(normalizedBlock.slice(0, mcqFallback.stemEndIndex));
+      questions.push({
+        order: questions.length + 1,
+        part: 'I',
+        type: 'mcq',
+        stem,
+        options: mcqFallback.options,
+        correctOption: '',
+        statements: [],
+        explanation,
+        hasFigure: hasFigure || /(hình\s*(vẽ|bên|sau)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
+      });
+    } else {
+      const stem = cleanStemPrefix(normalizedBlock);
+      questions.push({
+        order: questions.length + 1,
+        part: 'III',
+        type: 'short_answer',
+        stem,
+        options: [],
+        statements: [],
+        shortAnswer: '',
+        explanation,
+        hasFigure: hasFigure || /(hình\s*(vẽ|bên|sau)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
+      });
+    }
+  }
+
+  return {
+    examTitle: `Đề ${subjectHint} — Tạo từ mẫu LaTeX`,
+    subject: subjectHint,
+    grade: gradeHint,
+    durationMinutes: 90,
+    filteredNoise,
+    questions,
+  };
+}
+

@@ -1,0 +1,1116 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  increment,
+  limit,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import type { User } from 'firebase/auth';
+import { db, handleFirestoreError, isUserAdmin, OperationType } from '../firebase';
+import type {
+  ClassAssignment,
+  ClassInvite,
+  ClassJoinRequest,
+  ClassMember,
+  Classroom,
+  ClassSubmission,
+  Exam,
+  ExamAttemptRecord,
+  ExamGrade,
+  ExamGradingResult,
+  ExamQuestion,
+  StudentAnswersMap,
+  StudentEnrolledClass,
+  WrongQuestionRecord,
+} from '../types/exam';
+
+function sanitizeId(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120) || `id_${Date.now()}`;
+}
+
+export async function ensureUserProfile(user: User): Promise<void> {
+  const uid = user.uid;
+  const publicPath = `users/${uid}`;
+  const privatePath = `users/${uid}/private/profile`;
+
+  try {
+    const publicRef = doc(db, 'users', uid);
+    const snap = await getDoc(publicRef);
+    if (!snap.exists()) {
+      await setDoc(publicRef, {
+        uid,
+        displayName: (user.displayName || user.email?.split('@')[0] || 'Học sinh').slice(0, 120),
+        targetGrade: 'THPTQG',
+        targetScore: 8.5,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    const privateRef = doc(db, 'users', uid, 'private', 'profile');
+    const privateSnap = await getDoc(privateRef);
+    if (!privateSnap.exists()) {
+      await setDoc(privateRef, {
+        uid,
+        email: (user.email || 'unknown@user').slice(0, 200),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `${publicPath} | ${privatePath}`);
+  }
+}
+
+export async function fetchPublishedExams(user: User | null): Promise<Exam[]> {
+  if (!user) return [];
+  const path = 'exams';
+  try {
+    const isAdmin = isUserAdmin(user);
+    const q = isAdmin
+      ? query(collection(db, path), orderBy('updatedAt', 'desc'), limit(40))
+      : query(
+          collection(db, path),
+          where('status', '==', 'published'),
+          limit(40),
+        );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({
+      ...(d.data() as Omit<Exam, 'id'>),
+      id: d.id,
+      isSample: false,
+      isPersonal: false,
+    }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchPersonalExams(uid: string): Promise<Exam[]> {
+  const path = `users/${uid}/personalExams`;
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'personalExams'),
+      where('authorId', '==', uid),
+      limit(30),
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({
+      ...(d.data() as Omit<Exam, 'id'>),
+      id: d.id,
+      isPersonal: true,
+      isSample: false,
+    }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchExamQuestions(
+  exam: Exam,
+  uid?: string,
+): Promise<ExamQuestion[]> {
+  if (exam.isSample && exam.questions) {
+    return exam.questions;
+  }
+
+  const isClassAssignment = Boolean(exam.classId && exam.assignmentId);
+  const basePath = isClassAssignment
+    ? `classrooms/${exam.classId}/assignments/${exam.assignmentId}/questions`
+    : exam.isPersonal && uid
+      ? `users/${uid}/personalExams/${exam.id}/questions`
+      : `exams/${exam.id}/questions`;
+
+  try {
+    const colRef = isClassAssignment
+      ? collection(
+          db,
+          'classrooms',
+          exam.classId!,
+          'assignments',
+          exam.assignmentId!,
+          'questions',
+        )
+      : exam.isPersonal && uid
+        ? collection(db, 'users', uid, 'personalExams', exam.id, 'questions')
+        : collection(db, 'exams', exam.id, 'questions');
+    const q = exam.isPersonal && uid && !isClassAssignment
+      ? query(colRef, where('authorId', '==', uid), orderBy('order', 'asc'), limit(120))
+      : query(colRef, orderBy('order', 'asc'), limit(120));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({
+      ...(d.data() as Omit<ExamQuestion, 'id'>),
+      id: d.id,
+    }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, basePath);
+  }
+}
+
+export async function saveExamWithQuestions(params: {
+  user: User;
+  examId?: string;
+  examMeta: Omit<Exam, 'id' | 'authorId' | 'createdAt' | 'updatedAt' | 'questions'>;
+  questions: ExamQuestion[];
+  saveAsPersonal: boolean;
+}): Promise<string> {
+  const { user, examId, examMeta, questions, saveAsPersonal } = params;
+  const uid = user.uid;
+  const targetId = sanitizeId(examId || `exam_${Date.now()}`);
+  const isNew = !examId;
+  const basePath = saveAsPersonal ? `users/${uid}/personalExams/${targetId}` : `exams/${targetId}`;
+
+  try {
+    const examRef = saveAsPersonal
+      ? doc(db, 'users', uid, 'personalExams', targetId)
+      : doc(db, 'exams', targetId);
+
+    if (isNew) {
+      await setDoc(examRef, {
+        title: examMeta.title.slice(0, 200),
+        subject: examMeta.subject.slice(0, 60),
+        grade: examMeta.grade,
+        sourceCode: (examMeta.sourceCode || '').slice(0, 40),
+        description: (examMeta.description || '').slice(0, 600),
+        durationMinutes: examMeta.durationMinutes,
+        status: examMeta.status,
+        totalQuestions: questions.length,
+        part1Count: questions.filter((q) => q.part === 'I').length,
+        part2Count: questions.filter((q) => q.part === 'II').length,
+        part3Count: questions.filter((q) => q.part === 'III').length,
+        authorId: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(examRef, {
+        title: examMeta.title.slice(0, 200),
+        subject: examMeta.subject.slice(0, 60),
+        grade: examMeta.grade,
+        sourceCode: (examMeta.sourceCode || '').slice(0, 40),
+        description: (examMeta.description || '').slice(0, 600),
+        durationMinutes: examMeta.durationMinutes,
+        status: examMeta.status,
+        totalQuestions: questions.length,
+        part1Count: questions.filter((q) => q.part === 'I').length,
+        part2Count: questions.filter((q) => q.part === 'II').length,
+        part3Count: questions.filter((q) => q.part === 'III').length,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    // Write questions in batches of up to 40
+    const batch = writeBatch(db);
+    for (let i = 0; i < questions.length; i++) {
+      const q = questions[i];
+      const qId = sanitizeId(q.id || `q_${i + 1}`);
+      const qRef = saveAsPersonal
+        ? doc(db, 'users', uid, 'personalExams', targetId, 'questions', qId)
+        : doc(db, 'exams', targetId, 'questions', qId);
+
+      const payload: Record<string, unknown> = {
+        order: i + 1,
+        part: q.part,
+        type: q.type,
+        stem: (q.stem || '').slice(0, 6000),
+        options: (q.options || []).slice(0, 4).map((o) => ({
+          key: o.key,
+          text: (o.text || '').slice(0, 1500),
+        })),
+        statements: (q.statements || []).slice(0, 4).map((s) => ({
+          id: s.id,
+          text: (s.text || '').slice(0, 1500),
+          isTrue: Boolean(s.isTrue),
+        })),
+        points: Number(q.points ?? (q.part === 'II' ? 1.0 : q.part === 'III' ? 0.5 : 0.25)),
+        authorId: uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+
+      if (q.imageUrl && q.imageUrl.length <= 350000) {
+        payload.imageUrl = q.imageUrl;
+      }
+      if (q.correctOption) {
+        payload.correctOption = q.correctOption.slice(0, 4);
+      }
+      if (q.shortAnswer) {
+        payload.shortAnswer = q.shortAnswer.slice(0, 12);
+      }
+      if (q.explanation) {
+        payload.explanation = q.explanation.slice(0, 4000);
+      }
+      if (q.topic) {
+        payload.topic = q.topic.slice(0, 120);
+      }
+
+      batch.set(qRef, payload);
+    }
+
+    await batch.commit();
+    return targetId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, basePath);
+  }
+}
+
+export async function deleteExamDoc(
+  exam: Exam,
+  user: User,
+): Promise<void> {
+  const path = exam.isPersonal
+    ? `users/${user.uid}/personalExams/${exam.id}`
+    : `exams/${exam.id}`;
+  try {
+    const examRef = exam.isPersonal
+      ? doc(db, 'users', user.uid, 'personalExams', exam.id)
+      : doc(db, 'exams', exam.id);
+    await deleteDoc(examRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function recordExamAttemptAndMistakes(params: {
+  uid: string;
+  studentName?: string;
+  exam: Exam;
+  questions: ExamQuestion[];
+  answers: StudentAnswersMap;
+  grading: ExamGradingResult;
+  durationSeconds: number;
+}): Promise<void> {
+  const { uid, studentName, exam, questions, answers, grading, durationSeconds } = params;
+  const attemptId = sanitizeId(`att_${Date.now()}`);
+  const attemptPath = `users/${uid}/attempts/${attemptId}`;
+
+  try {
+    const attemptRef = doc(db, 'users', uid, 'attempts', attemptId);
+    await setDoc(attemptRef, {
+      ownerId: uid,
+      examId: sanitizeId(exam.id),
+      examTitle: exam.title.slice(0, 200),
+      subject: exam.subject.slice(0, 60),
+      score: grading.totalScore,
+      maxScore: grading.maxScore,
+      part1Score: grading.part1Score,
+      part2Score: grading.part2Score,
+      part3Score: grading.part3Score,
+      correctCount: grading.correctCount,
+      totalCount: grading.totalCount,
+      durationSeconds: Math.max(0, Math.round(durationSeconds)),
+      answersSummary: JSON.stringify(answers).slice(0, 39000),
+      createdAt: serverTimestamp(),
+    });
+
+    if (exam.classId && exam.assignmentId) {
+      const subId = sanitizeId(`sub_${exam.assignmentId}_${uid}_${Date.now()}`);
+      const subRef = doc(db, 'classrooms', exam.classId, 'submissions', subId);
+      await setDoc(subRef, {
+        classId: sanitizeId(exam.classId),
+        assignmentId: sanitizeId(exam.assignmentId),
+        examTitle: exam.title.slice(0, 200),
+        subject: exam.subject.slice(0, 60),
+        studentUid: uid,
+        studentName: (studentName || 'Học sinh').slice(0, 120),
+        score: grading.totalScore,
+        maxScore: grading.maxScore,
+        part1Score: grading.part1Score,
+        part2Score: grading.part2Score,
+        part3Score: grading.part3Score,
+        correctCount: grading.correctCount,
+        totalCount: grading.totalCount,
+        durationSeconds: Math.max(0, Math.round(durationSeconds)),
+        createdAt: serverTimestamp(),
+      });
+    }
+
+    // Save wrong or partially missed questions into revision bank
+    const wrongItems = questions.filter((q) => !grading.perQuestion[q.id]?.isCorrect);
+    if (wrongItems.length > 0) {
+      const batch = writeBatch(db);
+      for (const q of wrongItems.slice(0, 20)) {
+        const itemId = sanitizeId(`${exam.id}_q${q.order}`);
+        const itemRef = doc(db, 'users', uid, 'wrongQuestions', itemId);
+        const payload: Record<string, unknown> = {
+          ownerId: uid,
+          examId: sanitizeId(exam.id),
+          examTitle: exam.title.slice(0, 200),
+          subject: exam.subject.slice(0, 60),
+          questionOrder: q.order,
+          type: q.type,
+          stem: q.stem.slice(0, 6000),
+          options: (q.options || []).slice(0, 4),
+          statements: (q.statements || []).slice(0, 4),
+          mastered: false,
+          reviewCount: 0,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (q.imageUrl && q.imageUrl.length <= 350000) payload.imageUrl = q.imageUrl;
+        if (q.correctOption) payload.correctOption = q.correctOption.slice(0, 4);
+        if (q.shortAnswer) payload.shortAnswer = q.shortAnswer.slice(0, 12);
+        if (q.explanation) payload.explanation = q.explanation.slice(0, 4000);
+        if (q.topic) payload.topic = q.topic.slice(0, 120);
+        batch.set(itemRef, payload);
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, attemptPath);
+  }
+}
+
+export async function fetchUserAttempts(uid: string): Promise<ExamAttemptRecord[]> {
+  const path = `users/${uid}/attempts`;
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'attempts'),
+      where('ownerId', '==', uid),
+      orderBy('createdAt', 'desc'),
+      limit(30),
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({
+      ...(d.data() as Omit<ExamAttemptRecord, 'id'>),
+      id: d.id,
+    }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchWrongQuestions(uid: string): Promise<WrongQuestionRecord[]> {
+  const path = `users/${uid}/wrongQuestions`;
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'wrongQuestions'),
+      where('ownerId', '==', uid),
+      orderBy('updatedAt', 'desc'),
+      limit(60),
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({
+      ...(d.data() as Omit<WrongQuestionRecord, 'id'>),
+      id: d.id,
+    }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function toggleWrongQuestionMastered(
+  uid: string,
+  item: WrongQuestionRecord,
+): Promise<void> {
+  const path = `users/${uid}/wrongQuestions/${item.id}`;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'wrongQuestions', item.id), {
+      mastered: !item.mastered,
+      reviewCount: (item.reviewCount || 0) + 1,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function removeWrongQuestion(uid: string, itemId: string): Promise<void> {
+  const path = `users/${uid}/wrongQuestions/${itemId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'wrongQuestions', itemId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// =========================
+// CLASSROOM & JOIN CODE API
+// =========================
+
+function generateJoinCode(length = 6): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let result = '';
+  for (let i = 0; i < length; i++) {
+    result += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return result;
+}
+
+export async function createClassroom(params: {
+  user: User;
+  name: string;
+  subject: string;
+  grade: ExamGrade;
+  description?: string;
+  customCode?: string;
+}): Promise<Classroom> {
+  const { user, name, subject, grade, description, customCode } = params;
+  const classId = sanitizeId(`cls_${Date.now()}`);
+  const teacherName = (user.displayName || user.email?.split('@')[0] || 'Giáo viên').slice(0, 120);
+
+  let joinCode = (customCode || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 12);
+  if (joinCode.length < 4) {
+    joinCode = generateJoinCode(6);
+  }
+
+  const codeRef = doc(db, 'classCodes', joinCode);
+  try {
+    const existingCode = await getDoc(codeRef);
+    if (existingCode.exists()) {
+      if (customCode) {
+        throw new Error(`Mã lớp "${joinCode}" đã tồn tại. Vui lòng chọn mã khác.`);
+      }
+      joinCode = generateJoinCode(7);
+    }
+
+    const finalCodeRef = doc(db, 'classCodes', joinCode);
+    const classRef = doc(db, 'classrooms', classId);
+    const batch = writeBatch(db);
+
+    const payload = {
+      name: name.trim().slice(0, 120),
+      subject: subject.trim().slice(0, 60),
+      grade,
+      joinCode,
+      description: (description || '').trim().slice(0, 400),
+      teacherId: user.uid,
+      teacherName,
+      memberCount: 0,
+      assignmentCount: 0,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    batch.set(classRef, payload);
+    batch.set(finalCodeRef, {
+      code: joinCode,
+      classId,
+      className: payload.name,
+      subject: payload.subject,
+      grade,
+      teacherId: user.uid,
+      teacherName,
+      isActive: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+    return {
+      ...payload,
+      id: classId,
+    };
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('Mã lớp')) throw error;
+    handleFirestoreError(error, OperationType.WRITE, `classrooms/${classId}`);
+  }
+}
+
+export async function fetchTeacherClassrooms(): Promise<Classroom[]> {
+  const path = 'classrooms';
+  try {
+    const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(40));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({
+      ...(d.data() as Omit<Classroom, 'id'>),
+      id: d.id,
+    }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function deleteClassroom(classroom: Classroom): Promise<void> {
+  const path = `classrooms/${classroom.id}`;
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'classrooms', classroom.id));
+    batch.delete(doc(db, 'classCodes', classroom.joinCode));
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchStudentEnrolledClasses(uid: string): Promise<StudentEnrolledClass[]> {
+  const path = `users/${uid}/enrolledClasses`;
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'enrolledClasses'),
+      where('studentUid', '==', uid),
+      limit(40),
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({
+      ...(d.data() as Omit<StudentEnrolledClass, 'id'>),
+      id: d.id,
+    }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchStudentJoinRequests(uid: string): Promise<ClassJoinRequest[]> {
+  const path = `users/${uid}/joinRequests`;
+  try {
+    const q = query(
+      collection(db, 'users', uid, 'joinRequests'),
+      where('studentUid', '==', uid),
+      limit(30),
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({
+      ...(d.data() as Omit<ClassJoinRequest, 'id'>),
+      id: d.id,
+    }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function claimPendingClassInvites(user: User): Promise<number> {
+  if (!user.email || !user.emailVerified) return 0;
+  const emailLower = user.email.trim().toLowerCase();
+  const path = 'pendingInvites';
+  try {
+    const q = query(
+      collection(db, 'pendingInvites'),
+      where('email', '==', emailLower),
+      limit(30),
+    );
+    const snap = await getDocs(q);
+    const pendingDocs = snap.docs.filter((d) => d.data().status === 'pending');
+    if (pendingDocs.length === 0) return 0;
+
+    let claimedCount = 0;
+    const studentName = (user.displayName || emailLower.split('@')[0] || 'Học sinh').slice(0, 120);
+
+    for (const invDoc of pendingDocs) {
+      const inv = invDoc.data() as Omit<ClassInvite, 'id'>;
+      const memberRef = doc(db, 'classrooms', inv.classId, 'members', user.uid);
+      const enrolledRef = doc(db, 'users', user.uid, 'enrolledClasses', inv.classId);
+      const existingMember = await getDoc(memberRef);
+
+      const batch = writeBatch(db);
+      if (!existingMember.exists()) {
+        batch.set(memberRef, {
+          classId: inv.classId,
+          studentUid: user.uid,
+          studentName,
+          studentEmail: emailLower.slice(0, 200),
+          joinMethod: 'invite_claimed',
+          addedBy: inv.addedBy,
+          inviteId: invDoc.id,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(enrolledRef, {
+          classId: inv.classId,
+          className: inv.className,
+          subject: inv.subject,
+          grade: inv.grade,
+          joinCode: inv.joinCode,
+          teacherId: inv.teacherId,
+          teacherName: inv.teacherName,
+          studentUid: user.uid,
+          joinedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        claimedCount += 1;
+      }
+      batch.update(invDoc.ref, {
+        status: 'accepted',
+        claimedUid: user.uid,
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+    }
+
+    return claimedCount;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function requestJoinClassByCode(
+  user: User,
+  rawCode: string,
+): Promise<{ status: 'requested' | 'already_member' | 'already_pending' | 'auto_joined'; className: string }> {
+  const code = rawCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (code.length < 4 || code.length > 12) {
+    throw new Error('Mã lớp học không hợp lệ (4–12 ký tự chữ/số).');
+  }
+
+  const codePath = `classCodes/${code}`;
+  try {
+    const codeSnap = await getDoc(doc(db, 'classCodes', code));
+    if (!codeSnap.exists() || !codeSnap.data().isActive) {
+      throw new Error('Không tìm thấy lớp học với mã này hoặc mã lớp đã tạm khóa.');
+    }
+
+    const codeData = codeSnap.data() as {
+      classId: string;
+      className: string;
+      subject: string;
+      grade: ExamGrade;
+      teacherId: string;
+      teacherName: string;
+    };
+
+    const memberSnap = await getDoc(
+      doc(db, 'classrooms', codeData.classId, 'members', user.uid),
+    );
+    if (memberSnap.exists()) {
+      return { status: 'already_member', className: codeData.className };
+    }
+
+    // Check if the teacher already pre-invited this student's email
+    if (user.email) {
+      const invQ = query(
+        collection(db, 'pendingInvites'),
+        where('email', '==', user.email.toLowerCase()),
+        limit(30),
+      );
+      const invSnap = await getDocs(invQ);
+      const matched = invSnap.docs.find(
+        (d) => d.data().classId === codeData.classId && d.data().status === 'pending',
+      );
+      if (matched) {
+        await claimPendingClassInvites(user);
+        return { status: 'auto_joined', className: codeData.className };
+      }
+    }
+
+    const classReqRef = doc(db, 'classrooms', codeData.classId, 'joinRequests', user.uid);
+    const userReqRef = doc(db, 'users', user.uid, 'joinRequests', codeData.classId);
+    const existingReq = await getDoc(classReqRef);
+
+    if (existingReq.exists() && existingReq.data().status === 'pending') {
+      return { status: 'already_pending', className: codeData.className };
+    }
+
+    const studentName = (user.displayName || user.email?.split('@')[0] || 'Học sinh').slice(0, 120);
+    const studentEmail = (user.email || 'student@user').toLowerCase().slice(0, 200);
+
+    const batch = writeBatch(db);
+    if (existingReq.exists() && existingReq.data().status === 'rejected') {
+      batch.update(classReqRef, {
+        status: 'pending',
+        studentName,
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(userReqRef, {
+        classId: codeData.classId,
+        className: codeData.className,
+        subject: codeData.subject,
+        grade: codeData.grade,
+        joinCode: code,
+        teacherName: codeData.teacherName,
+        studentUid: user.uid,
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(classReqRef, {
+        classId: codeData.classId,
+        className: codeData.className,
+        subject: codeData.subject,
+        grade: codeData.grade,
+        joinCode: code,
+        teacherName: codeData.teacherName,
+        studentUid: user.uid,
+        studentName,
+        studentEmail,
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(userReqRef, {
+        classId: codeData.classId,
+        className: codeData.className,
+        subject: codeData.subject,
+        grade: codeData.grade,
+        joinCode: code,
+        teacherName: codeData.teacherName,
+        studentUid: user.uid,
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
+    return { status: 'requested', className: codeData.className };
+  } catch (error) {
+    if (error instanceof Error && (error.message.includes('Mã lớp') || error.message.includes('Không tìm thấy'))) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, codePath);
+  }
+}
+
+export async function fetchClassRosterData(classId: string): Promise<{
+  members: ClassMember[];
+  joinRequests: ClassJoinRequest[];
+  invites: ClassInvite[];
+  assignments: ClassAssignment[];
+  submissions: ClassSubmission[];
+}> {
+  const path = `classrooms/${classId}`;
+  try {
+    const [membersSnap, reqsSnap, invitesSnap, assignSnap, subSnap] = await Promise.all([
+      getDocs(query(collection(db, 'classrooms', classId, 'members'), limit(200))),
+      getDocs(query(collection(db, 'classrooms', classId, 'joinRequests'), limit(200))),
+      getDocs(query(collection(db, 'pendingInvites'), where('classId', '==', classId), limit(200))),
+      getDocs(query(collection(db, 'classrooms', classId, 'assignments'), orderBy('createdAt', 'desc'), limit(50))),
+      getDocs(query(collection(db, 'classrooms', classId, 'submissions'), orderBy('createdAt', 'desc'), limit(200))),
+    ]);
+
+    return {
+      members: membersSnap.docs.map((d) => ({ ...(d.data() as Omit<ClassMember, 'id'>), id: d.id })),
+      joinRequests: reqsSnap.docs.map((d) => ({ ...(d.data() as Omit<ClassJoinRequest, 'id'>), id: d.id })),
+      invites: invitesSnap.docs.map((d) => ({ ...(d.data() as Omit<ClassInvite, 'id'>), id: d.id })),
+      assignments: assignSnap.docs.map((d) => ({
+        ...(d.data() as Omit<ClassAssignment, 'id'>),
+        id: d.id,
+        assignmentId: d.id,
+      })),
+      submissions: subSnap.docs.map((d) => ({ ...(d.data() as Omit<ClassSubmission, 'id'>), id: d.id })),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function approveJoinRequests(params: {
+  teacherUser: User;
+  classroom: Classroom;
+  requests: ClassJoinRequest[];
+}): Promise<void> {
+  const { teacherUser, classroom, requests } = params;
+  if (requests.length === 0) return;
+  const path = `classrooms/${classroom.id}/joinRequests`;
+
+  try {
+    const batch = writeBatch(db);
+    for (const req of requests.slice(0, 50)) {
+      const memberRef = doc(db, 'classrooms', classroom.id, 'members', req.studentUid);
+      const classReqRef = doc(db, 'classrooms', classroom.id, 'joinRequests', req.studentUid);
+      const userReqRef = doc(db, 'users', req.studentUid, 'joinRequests', classroom.id);
+      const enrolledRef = doc(db, 'users', req.studentUid, 'enrolledClasses', classroom.id);
+
+      batch.set(memberRef, {
+        classId: classroom.id,
+        studentUid: req.studentUid,
+        studentName: (req.studentName || 'Học sinh').slice(0, 120),
+        studentEmail: (req.studentEmail || 'student@user').slice(0, 200),
+        joinMethod: 'code_approved',
+        addedBy: teacherUser.uid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      batch.update(classReqRef, {
+        status: 'approved',
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(
+        userReqRef,
+        {
+          classId: classroom.id,
+          className: classroom.name,
+          subject: classroom.subject,
+          grade: classroom.grade,
+          joinCode: classroom.joinCode,
+          teacherName: classroom.teacherName,
+          studentUid: req.studentUid,
+          status: 'approved',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true },
+      );
+      batch.set(enrolledRef, {
+        classId: classroom.id,
+        className: classroom.name,
+        subject: classroom.subject,
+        grade: classroom.grade,
+        joinCode: classroom.joinCode,
+        teacherId: classroom.teacherId,
+        teacherName: classroom.teacherName,
+        studentUid: req.studentUid,
+        joinedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    batch.update(doc(db, 'classrooms', classroom.id), {
+      memberCount: increment(requests.slice(0, 50).length),
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function rejectJoinRequest(
+  classroom: Classroom,
+  req: ClassJoinRequest,
+): Promise<void> {
+  const path = `classrooms/${classroom.id}/joinRequests/${req.studentUid}`;
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'classrooms', classroom.id, 'joinRequests', req.studentUid), {
+      status: 'rejected',
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(doc(db, 'users', req.studentUid, 'joinRequests', classroom.id), {
+      status: 'rejected',
+      updatedAt: serverTimestamp(),
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function addStudentInvitesByEmails(params: {
+  teacherUser: User;
+  classroom: Classroom;
+  rawEmails: string;
+  existingMemberEmails: string[];
+  existingPendingEmails: string[];
+}): Promise<{ addedCount: number; skippedCount: number }> {
+  const { teacherUser, classroom, rawEmails, existingMemberEmails, existingPendingEmails } = params;
+  const tokens = rawEmails
+    .split(/[\s,;|\n]+/)
+    .map((s) => s.trim().toLowerCase())
+    .filter((s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s));
+
+  const uniqueEmails = Array.from(new Set(tokens));
+  const alreadySet = new Set([
+    ...existingMemberEmails.map((e) => e.toLowerCase()),
+    ...existingPendingEmails.map((e) => e.toLowerCase()),
+  ]);
+
+  const toInvite = uniqueEmails.filter((email) => !alreadySet.has(email));
+  const skippedCount = uniqueEmails.length - toInvite.length;
+  if (toInvite.length === 0) {
+    return { addedCount: 0, skippedCount };
+  }
+
+  const path = 'pendingInvites';
+  try {
+    for (let offset = 0; offset < toInvite.length; offset += 40) {
+      const chunk = toInvite.slice(offset, offset + 40);
+      const batch = writeBatch(db);
+      for (const email of chunk) {
+        const invId = sanitizeId(
+          `inv_${classroom.id}_${email.replace(/[^a-z0-9]/g, '_').slice(0, 40)}_${Date.now().toString(36)}`,
+        );
+        batch.set(doc(db, 'pendingInvites', invId), {
+          classId: classroom.id,
+          className: classroom.name,
+          subject: classroom.subject,
+          grade: classroom.grade,
+          joinCode: classroom.joinCode,
+          teacherId: classroom.teacherId,
+          teacherName: classroom.teacherName,
+          email: email.slice(0, 200),
+          status: 'pending',
+          addedBy: teacherUser.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+    return { addedCount: toInvite.length, skippedCount };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function removeClassMember(
+  classroom: Classroom,
+  studentUid: string,
+): Promise<void> {
+  const path = `classrooms/${classroom.id}/members/${studentUid}`;
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'classrooms', classroom.id, 'members', studentUid));
+    batch.delete(doc(db, 'users', studentUid, 'enrolledClasses', classroom.id));
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function revokePendingInvite(inviteId: string): Promise<void> {
+  const path = `pendingInvites/${inviteId}`;
+  try {
+    await deleteDoc(doc(db, 'pendingInvites', inviteId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function assignExamToClass(params: {
+  user: User;
+  classroom: Classroom;
+  sourceExam: Exam;
+  dueDateLabel?: string;
+}): Promise<string> {
+  const { user, classroom, sourceExam, dueDateLabel } = params;
+  const assignmentId = sanitizeId(`asg_${sourceExam.id}_${Date.now()}`);
+  const path = `classrooms/${classroom.id}/assignments/${assignmentId}`;
+
+  try {
+    const questions = await fetchExamQuestions(sourceExam, user.uid);
+    if (questions.length === 0) {
+      throw new Error('Đề thi được chọn chưa có câu hỏi nào.');
+    }
+
+    const assignRef = doc(db, 'classrooms', classroom.id, 'assignments', assignmentId);
+    await setDoc(assignRef, {
+      classId: classroom.id,
+      sourceExamId: sanitizeId(sourceExam.id),
+      assignedBy: user.uid,
+      dueDateLabel: (dueDateLabel || '').trim().slice(0, 80),
+      title: sourceExam.title.slice(0, 200),
+      subject: sourceExam.subject.slice(0, 60),
+      grade: sourceExam.grade,
+      sourceCode: (sourceExam.sourceCode || '').slice(0, 40),
+      description: (sourceExam.description || '').slice(0, 600),
+      durationMinutes: sourceExam.durationMinutes,
+      status: 'published',
+      totalQuestions: questions.length,
+      part1Count: questions.filter((q) => q.part === 'I').length,
+      part2Count: questions.filter((q) => q.part === 'II').length,
+      part3Count: questions.filter((q) => q.part === 'III').length,
+      authorId: user.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    for (let offset = 0; offset < questions.length; offset += 40) {
+      const chunk = questions.slice(offset, offset + 40);
+      const batch = writeBatch(db);
+      for (let i = 0; i < chunk.length; i++) {
+        const q = chunk[i];
+        const qId = sanitizeId(q.id || `q_${offset + i + 1}`);
+        const qRef = doc(
+          db,
+          'classrooms',
+          classroom.id,
+          'assignments',
+          assignmentId,
+          'questions',
+          qId,
+        );
+        const payload: Record<string, unknown> = {
+          order: q.order || offset + i + 1,
+          part: q.part,
+          type: q.type,
+          stem: (q.stem || '').slice(0, 6000),
+          options: (q.options || []).slice(0, 4).map((o) => ({
+            key: o.key,
+            text: (o.text || '').slice(0, 1500),
+          })),
+          statements: (q.statements || []).slice(0, 4).map((s) => ({
+            id: s.id,
+            text: (s.text || '').slice(0, 1500),
+            isTrue: Boolean(s.isTrue),
+          })),
+          points: Number(q.part === 'II' ? 1.0 : q.part === 'III' ? 0.5 : 0.25),
+          authorId: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (q.imageUrl && q.imageUrl.length <= 350000) payload.imageUrl = q.imageUrl;
+        if (q.correctOption) payload.correctOption = q.correctOption.slice(0, 4);
+        if (q.shortAnswer) payload.shortAnswer = q.shortAnswer.slice(0, 12);
+        if (q.topic) payload.topic = q.topic.slice(0, 120);
+        batch.set(qRef, payload);
+      }
+      await batch.commit();
+    }
+
+    await updateDoc(doc(db, 'classrooms', classroom.id), {
+      assignmentCount: increment(1),
+      updatedAt: serverTimestamp(),
+    });
+
+    return assignmentId;
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('chưa có câu hỏi')) throw error;
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function removeClassAssignment(
+  classroom: Classroom,
+  assignmentId: string,
+): Promise<void> {
+  const path = `classrooms/${classroom.id}/assignments/${assignmentId}`;
+  try {
+    await deleteDoc(doc(db, 'classrooms', classroom.id, 'assignments', assignmentId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchStudentClassWorkspace(
+  classId: string,
+  studentUid: string,
+): Promise<{
+  assignments: ClassAssignment[];
+  mySubmissions: ClassSubmission[];
+}> {
+  const path = `classrooms/${classId}/assignments`;
+  try {
+    const [assignSnap, subSnap] = await Promise.all([
+      getDocs(
+        query(
+          collection(db, 'classrooms', classId, 'assignments'),
+          orderBy('createdAt', 'desc'),
+          limit(50),
+        ),
+      ),
+      getDocs(
+        query(
+          collection(db, 'classrooms', classId, 'submissions'),
+          where('studentUid', '==', studentUid),
+          limit(50),
+        ),
+      ),
+    ]);
+
+    return {
+      assignments: assignSnap.docs.map((d) => ({
+        ...(d.data() as Omit<ClassAssignment, 'id'>),
+        id: d.id,
+        assignmentId: d.id,
+      })),
+      mySubmissions: subSnap.docs.map((d) => ({
+        ...(d.data() as Omit<ClassSubmission, 'id'>),
+        id: d.id,
+      })),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}

@@ -1,0 +1,662 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Trusted administrator marker document.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "UserPublic": {
+      "title": "UserPublic",
+      "description": "Non-PII study preferences for a student or teacher.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "targetGrade": {
+          "type": "string",
+          "enum": ["10", "11", "12", "THPTQG"]
+        },
+        "targetScore": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "targetGrade", "createdAt", "updatedAt"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Isolated PII profile for the authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "createdAt", "updatedAt"]
+    },
+    "Exam": {
+      "title": "Exam",
+      "description": "High school or university entrance mock exam metadata.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200
+        },
+        "subject": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "grade": {
+          "type": "string",
+          "enum": ["10", "11", "12", "THPTQG"]
+        },
+        "sourceCode": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "durationMinutes": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "published"]
+        },
+        "totalQuestions": {
+          "type": "number"
+        },
+        "part1Count": {
+          "type": "number"
+        },
+        "part2Count": {
+          "type": "number"
+        },
+        "part3Count": {
+          "type": "number"
+        },
+        "authorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "title",
+        "subject",
+        "grade",
+        "durationMinutes",
+        "status",
+        "totalQuestions",
+        "part1Count",
+        "part2Count",
+        "part3Count",
+        "authorId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ExamQuestion": {
+      "title": "ExamQuestion",
+      "description": "Normalized exam question supporting Part I ABCD, Part II True/False, and Part III Short Answer with optional cropped diagram.",
+      "type": "object",
+      "properties": {
+        "order": {
+          "type": "number"
+        },
+        "part": {
+          "type": "string",
+          "enum": ["I", "II", "III"]
+        },
+        "type": {
+          "type": "string",
+          "enum": ["mcq", "true_false", "short_answer"]
+        },
+        "stem": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 6000
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 350000
+        },
+        "options": {
+          "type": "array"
+        },
+        "correctOption": {
+          "type": "string",
+          "maxLength": 4
+        },
+        "statements": {
+          "type": "array"
+        },
+        "shortAnswer": {
+          "type": "string",
+          "maxLength": 12
+        },
+        "explanation": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "points": {
+          "type": "number"
+        },
+        "topic": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "authorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "order",
+        "part",
+        "type",
+        "stem",
+        "options",
+        "statements",
+        "points",
+        "authorId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ExamAttempt": {
+      "title": "ExamAttempt",
+      "description": "Completed exam attempt and score breakdown.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "examId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "examTitle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "subject": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "score": {
+          "type": "number"
+        },
+        "maxScore": {
+          "type": "number"
+        },
+        "part1Score": {
+          "type": "number"
+        },
+        "part2Score": {
+          "type": "number"
+        },
+        "part3Score": {
+          "type": "number"
+        },
+        "correctCount": {
+          "type": "number"
+        },
+        "totalCount": {
+          "type": "number"
+        },
+        "durationSeconds": {
+          "type": "number"
+        },
+        "answersSummary": {
+          "type": "string",
+          "maxLength": 40000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "examId",
+        "examTitle",
+        "subject",
+        "score",
+        "maxScore",
+        "part1Score",
+        "part2Score",
+        "part3Score",
+        "correctCount",
+        "totalCount",
+        "durationSeconds",
+        "createdAt"
+      ]
+    },
+    "WrongQuestion": {
+      "title": "WrongQuestion",
+      "description": "Saved missed question in the student's revision bank.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "examId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "examTitle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "subject": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "questionOrder": {
+          "type": "number"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["mcq", "true_false", "short_answer"]
+        },
+        "stem": {
+          "type": "string",
+          "maxLength": 6000
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 350000
+        },
+        "options": {
+          "type": "array"
+        },
+        "correctOption": {
+          "type": "string",
+          "maxLength": 4
+        },
+        "statements": {
+          "type": "array"
+        },
+        "shortAnswer": {
+          "type": "string",
+          "maxLength": 12
+        },
+        "explanation": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "topic": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "mastered": {
+          "type": "boolean"
+        },
+        "reviewCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "examId",
+        "examTitle",
+        "subject",
+        "questionOrder",
+        "type",
+        "stem",
+        "options",
+        "statements",
+        "mastered",
+        "reviewCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Classroom": {
+      "title": "Classroom",
+      "description": "Teacher-managed classroom with unique join code.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 120 },
+        "subject": { "type": "string", "maxLength": 60 },
+        "grade": { "type": "string", "enum": ["10", "11", "12", "THPTQG"] },
+        "joinCode": { "type": "string", "maxLength": 12 },
+        "description": { "type": "string", "maxLength": 400 },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "teacherName": { "type": "string", "maxLength": 120 },
+        "memberCount": { "type": "number" },
+        "assignmentCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name",
+        "subject",
+        "grade",
+        "joinCode",
+        "teacherId",
+        "teacherName",
+        "memberCount",
+        "assignmentCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ClassCode": {
+      "title": "ClassCode",
+      "description": "Non-PII class join code lookup record.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 12 },
+        "classId": { "type": "string", "maxLength": 128 },
+        "className": { "type": "string", "maxLength": 120 },
+        "subject": { "type": "string", "maxLength": 60 },
+        "grade": { "type": "string", "enum": ["10", "11", "12", "THPTQG"] },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "teacherName": { "type": "string", "maxLength": 120 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "code",
+        "classId",
+        "className",
+        "subject",
+        "grade",
+        "teacherId",
+        "teacherName",
+        "isActive",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ClassMember": {
+      "title": "ClassMember",
+      "description": "Approved student member inside a classroom.",
+      "type": "object",
+      "properties": {
+        "classId": { "type": "string", "maxLength": 128 },
+        "studentUid": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 120 },
+        "studentEmail": { "type": "string", "maxLength": 200 },
+        "joinMethod": { "type": "string", "enum": ["code_approved", "teacher_added", "invite_claimed"] },
+        "addedBy": { "type": "string", "maxLength": 128 },
+        "inviteId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "classId",
+        "studentUid",
+        "studentName",
+        "studentEmail",
+        "joinMethod",
+        "addedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ClassJoinRequest": {
+      "title": "ClassJoinRequest",
+      "description": "Student request to join a classroom via join code.",
+      "type": "object",
+      "properties": {
+        "classId": { "type": "string", "maxLength": 128 },
+        "className": { "type": "string", "maxLength": 120 },
+        "subject": { "type": "string", "maxLength": 60 },
+        "grade": { "type": "string", "enum": ["10", "11", "12", "THPTQG"] },
+        "joinCode": { "type": "string", "maxLength": 12 },
+        "teacherName": { "type": "string", "maxLength": 120 },
+        "studentUid": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 120 },
+        "studentEmail": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "classId",
+        "className",
+        "joinCode",
+        "studentUid",
+        "studentName",
+        "studentEmail",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ClassInvite": {
+      "title": "ClassInvite",
+      "description": "Teacher email invite allowing automatic enrollment upon student sign-in.",
+      "type": "object",
+      "properties": {
+        "classId": { "type": "string", "maxLength": 128 },
+        "className": { "type": "string", "maxLength": 120 },
+        "subject": { "type": "string", "maxLength": 60 },
+        "grade": { "type": "string", "enum": ["10", "11", "12", "THPTQG"] },
+        "joinCode": { "type": "string", "maxLength": 12 },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "teacherName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["pending", "accepted"] },
+        "addedBy": { "type": "string", "maxLength": 128 },
+        "claimedUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "classId",
+        "className",
+        "subject",
+        "grade",
+        "joinCode",
+        "teacherId",
+        "teacherName",
+        "email",
+        "status",
+        "addedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ClassSubmission": {
+      "title": "ClassSubmission",
+      "description": "Completed exam score submitted inside a classroom.",
+      "type": "object",
+      "properties": {
+        "classId": { "type": "string", "maxLength": 128 },
+        "assignmentId": { "type": "string", "maxLength": 128 },
+        "examTitle": { "type": "string", "maxLength": 200 },
+        "subject": { "type": "string", "maxLength": 60 },
+        "studentUid": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 120 },
+        "score": { "type": "number" },
+        "maxScore": { "type": "number" },
+        "part1Score": { "type": "number" },
+        "part2Score": { "type": "number" },
+        "part3Score": { "type": "number" },
+        "correctCount": { "type": "number" },
+        "totalCount": { "type": "number" },
+        "durationSeconds": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "classId",
+        "assignmentId",
+        "examTitle",
+        "subject",
+        "studentUid",
+        "studentName",
+        "score",
+        "maxScore",
+        "part1Score",
+        "part2Score",
+        "part3Score",
+        "correctCount",
+        "totalCount",
+        "durationSeconds",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Trusted administrator directory."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserPublic" },
+      "description": "Non-PII student profile settings."
+    },
+    "/users/{uid}/private/profile": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Private PII profile isolated per user."
+    },
+    "/exams/{examId}": {
+      "schema": { "$ref": "#/entities/Exam" },
+      "description": "Official published and draft exams managed by admins."
+    },
+    "/exams/{examId}/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/ExamQuestion" },
+      "description": "Questions belonging to an official exam."
+    },
+    "/users/{uid}/personalExams/{examId}": {
+      "schema": { "$ref": "#/entities/Exam" },
+      "description": "Personal imported practice exams owned by the signed-in user."
+    },
+    "/users/{uid}/personalExams/{examId}/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/ExamQuestion" },
+      "description": "Questions belonging to a personal imported practice exam."
+    },
+    "/users/{uid}/attempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/ExamAttempt" },
+      "description": "Completed exam attempts for a user."
+    },
+    "/users/{uid}/wrongQuestions/{itemId}": {
+      "schema": { "$ref": "#/entities/WrongQuestion" },
+      "description": "Revision bank of wrong questions for a user."
+    },
+    "/users/{uid}/enrolledClasses/{classId}": {
+      "schema": { "$ref": "#/entities/Classroom" },
+      "description": "Mirror of classes a student has joined."
+    },
+    "/users/{uid}/joinRequests/{classId}": {
+      "schema": { "$ref": "#/entities/ClassJoinRequest" },
+      "description": "Mirror of a student's own classroom join requests."
+    },
+    "/classCodes/{code}": {
+      "schema": { "$ref": "#/entities/ClassCode" },
+      "description": "Publicly queryable join code lookup (get only, no listing)."
+    },
+    "/pendingInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/ClassInvite" },
+      "description": "Email-based classroom invites claimed automatically upon student sign-in."
+    },
+    "/classrooms/{classId}": {
+      "schema": { "$ref": "#/entities/Classroom" },
+      "description": "Teacher-managed classrooms."
+    },
+    "/classrooms/{classId}/members/{studentUid}": {
+      "schema": { "$ref": "#/entities/ClassMember" },
+      "description": "Approved student members of a classroom."
+    },
+    "/classrooms/{classId}/joinRequests/{studentUid}": {
+      "schema": { "$ref": "#/entities/ClassJoinRequest" },
+      "description": "Join requests awaiting teacher approval."
+    },
+    "/classrooms/{classId}/assignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/Exam" },
+      "description": "Exams assigned to a specific classroom."
+    },
+    "/classrooms/{classId}/assignments/{assignmentId}/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/ExamQuestion" },
+      "description": "Questions for a classroom-assigned exam."
+    },
+    "/classrooms/{classId}/submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/ClassSubmission" },
+      "description": "Student exam scores inside a classroom."
+    }
+  }
+}
