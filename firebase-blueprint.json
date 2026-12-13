@@ -111,6 +111,17 @@
           "type": "string",
           "enum": ["draft", "published"]
         },
+        "pdfUrl": {
+          "type": "string",
+          "maxLength": 780000
+        },
+        "pdfFileName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "showScoreToStudent": {
+          "type": "boolean"
+        },
         "totalQuestions": {
           "type": "number"
         },
@@ -560,6 +571,10 @@
         "correctCount": { "type": "number" },
         "totalCount": { "type": "number" },
         "durationSeconds": { "type": "number" },
+        "answersSummary": {
+          "type": "string",
+          "maxLength": 40000
+        },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": [

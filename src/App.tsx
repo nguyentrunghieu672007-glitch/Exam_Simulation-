@@ -4,6 +4,7 @@ import {
   ArrowRight,
   BookOpen,
   Clock,
+  Download,
   FilePlus2,
   LogIn,
   LogOut,
@@ -41,7 +42,7 @@ import type {
   StudentAnswersMap,
   WrongQuestionRecord,
 } from './types/exam';
-import { getGradeLabel } from './utils/examParser';
+import { getGradeLabel, getSafePdfHref } from './utils/examParser';
 
 type AppTab = 'library' | 'classes' | 'revision' | 'history' | 'admin';
 
@@ -667,17 +668,32 @@ function MainApp() {
                             </span>
                           </div>
 
-                          <button
-                            type="button"
-                            disabled={loadingExamId === exam.id}
-                            onClick={() => handleStartExam(exam)}
-                            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-slate-900 text-white text-xs sm:text-sm font-semibold hover:bg-blue-700 disabled:opacity-50 transition-colors"
-                          >
-                            <span>
-                              {loadingExamId === exam.id ? 'Đang mở đề...' : 'Vào phòng thi'}
-                            </span>
-                            <ArrowRight className="w-4 h-4" />
-                          </button>
+                          <div className="flex items-center gap-2">
+                            {getSafePdfHref(exam.pdfUrl) && (
+                              <a
+                                href={getSafePdfHref(exam.pdfUrl)!}
+                                download={exam.pdfFileName || `${exam.title}.pdf`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-800 hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0"
+                                title="Tải đề PDF đính kèm trước khi làm bài"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                Tải PDF
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              disabled={loadingExamId === exam.id}
+                              onClick={() => handleStartExam(exam)}
+                              className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-slate-900 text-white text-xs sm:text-sm font-semibold hover:bg-blue-700 disabled:opacity-50 transition-colors"
+                            >
+                              <span>
+                                {loadingExamId === exam.id ? 'Đang mở đề...' : 'Vào phòng thi'}
+                              </span>
+                              <ArrowRight className="w-4 h-4" />
+                            </button>
+                          </div>
                         </div>
                       </article>
                     );

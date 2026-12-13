@@ -18,6 +18,17 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
   import.meta.url,
 ).toString();
 
+export function getSafePdfHref(rawUrl?: string | null): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^data:application\/pdf(?:;[^,]*)?;base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  return null;
+}
+
 export function normalizeShortAnswer(value: string | undefined): string {
   if (!value) return '';
   return value.trim().replace(/,/g, '.').replace(/\s+/g, '');
@@ -31,13 +42,13 @@ export function isValidShortAnswerFormat(value: string): boolean {
 
 export function cleanOptionPrefix(text: string): string {
   return text
-    .replace(/^\s*(?:\*{0,2})[A-D](?:\*{0,2})\s*[.:)\]]\s*/i, '')
+    .replace(/^\s*(?:\*{0,2})[A-D](?:\*{0,2})\s*[.:)\]]\s*(?=\s|[$\\(\-\d])/, '')
     .trim();
 }
 
 export function cleanStatementPrefix(text: string): string {
   return text
-    .replace(/^\s*(?:\*{0,2})[a-d](?:\*{0,2})\s*[.)\]]\s*/i, '')
+    .replace(/^\s*(?:\*{0,2})[a-d](?:\*{0,2})\s*[.)\]]\s+/, '')
     .trim();
 }
 
@@ -156,31 +167,96 @@ export function gradeExam(
   };
 }
 
+function computeMathRanges(src: string): Array<[number, number]> {
+  const ranges: Array<[number, number]> = [];
+  let i = 0;
+  while (i < src.length) {
+    if (src[i] === '\\' && i + 1 < src.length && src[i + 1] === '$') {
+      i += 2;
+      continue;
+    }
+    if (src[i] === '$' && src[i + 1] === '$') {
+      const closeIdx = src.indexOf('$$', i + 2);
+      if (closeIdx !== -1) {
+        ranges.push([i, closeIdx + 2]);
+        i = closeIdx + 2;
+        continue;
+      }
+    }
+    if (src[i] === '$') {
+      let j = i + 1;
+      let found = -1;
+      while (j < src.length) {
+        if (src[j] === '\\' && j + 1 < src.length) {
+          j += 2;
+          continue;
+        }
+        if (src[j] === '$') {
+          found = j;
+          break;
+        }
+        j++;
+      }
+      if (found !== -1) {
+        ranges.push([i, found + 1]);
+        i = found + 1;
+        continue;
+      }
+    }
+    i++;
+  }
+  return ranges;
+}
+
+function isOffsetInRanges(offset: number, ranges: Array<[number, number]>): boolean {
+  for (const [start, end] of ranges) {
+    if (offset >= start && offset < end) return true;
+    if (start > offset) break;
+  }
+  return false;
+}
+
 /**
  * Find the last valid ordered quartet of A., B., C., D. markers in a question block,
- * ignoring false hits inside Vietnamese geometry text like "điểm A.", "đỉnh B.", "tại C.", "S.ABCD".
+ * ignoring false hits inside math expressions ($...$) or Vietnamese geometry text like "điểm A.", "đỉnh B.", "tại C.", "S.ABCD".
  */
 function findOrderedMcqOptions(chunk: string): {
   stemEndIndex: number;
   options: McqOption[];
 } | null {
-  const markerRegex = /(?:^|\n|[ \t]{2,}|(?<=[.?!;:,)]\s))([A-D])\s*[.)](?=\s|\$|\\|\d|-)/g;
+  const mathRanges = computeMathRanges(chunk);
+  const markerRegex =
+    /(?:^|\n|[ \t]+|(?<=[.?!;:,)$}]))([A-D])\s*[.)](?=\s|\$|\\|\d|-|\()/g;
   const candidates: Array<{ key: 'A' | 'B' | 'C' | 'D'; index: number; endIndex: number }> = [];
 
   const geometryWordBefore =
-    /(?:điểm|đỉnh|tại|đoạn|cạnh|góc|tâm|đường|mặt|qua|từ|đến|chóp|vuông|hình|chữ|tam\s+giác|tứ\s+giác|S\.|[A-Z])\s*$/i;
+    /(?:điểm|đỉnh|tại|đoạn|cạnh|góc|tâm|đường|mặt|qua|từ|đến|chóp|vuông|hình|chữ|tam\s+giác|tứ\s+giác|tập|nhóm|chất|câu|mục|loại|phương\s+án|tìm|gọi|lấy|cho|là|với|bằng|của|theo|trên|trong|ngoài)\s*$/i;
+  const singleUpperPointBefore = /(?:^|[\s.(])(?:[A-Z]|S\.)\s*$/;
 
   let m: RegExpExecArray | null;
   while ((m = markerRegex.exec(chunk)) !== null) {
     const markerOffset = m.index + m[0].indexOf(m[1]);
-    const before = chunk.slice(Math.max(0, markerOffset - 24), markerOffset);
-    // Skip if preceded by Vietnamese geometry nouns (unless right after a newline)
+    if (isOffsetInRanges(markerOffset, mathRanges)) {
+      continue;
+    }
+    const key = m[1] as 'A' | 'B' | 'C' | 'D';
+    const before = chunk.slice(Math.max(0, markerOffset - 28), markerOffset);
     const isStartOfLine = markerOffset === 0 || chunk[markerOffset - 1] === '\n';
-    if (!isStartOfLine && geometryWordBefore.test(before)) {
+    const precededByTwoSpaces = /[ \t]{2,}$/.test(before);
+    const precededByMathClose = /\$\s*$/.test(before);
+    const precededByAmpereUnit = key === 'A' && /\d\s+$/.test(before);
+    if (
+      !isStartOfLine &&
+      !precededByTwoSpaces &&
+      !precededByMathClose &&
+      (precededByAmpereUnit ||
+        geometryWordBefore.test(before) ||
+        singleUpperPointBefore.test(before))
+    ) {
       continue;
     }
     candidates.push({
-      key: m[1] as 'A' | 'B' | 'C' | 'D',
+      key,
       index: markerOffset,
       endIndex: m.index + m[0].length,
     });
@@ -958,29 +1034,150 @@ function unwrapSimpleTextCommand(src: string, cmd: string): string {
   return result;
 }
 
-function normalizeLatexFragment(raw: string): string {
-  let s = raw
-    .replace(/\\\[([\s\S]*?)\\\]/g, (_m, inner) => `$$${inner}$$`)
-    .replace(/\\\(([\s\S]*?)\\\)/g, (_m, inner) => `$${inner}$`)
-    .replace(/\\begin\{align\*?\}([\s\S]*?)\\end\{align\*?\}/g, (_m, inner) => `$$\\begin{aligned}${inner}\\end{aligned}$$`)
-    .replace(/\\begin\{eqnarray\*?\}([\s\S]*?)\\end\{eqnarray\*?\}/g, (_m, inner) => `$$\\begin{aligned}${inner}\\end{aligned}$$`)
+function unwrapLegacySwitchCommands(src: string): string {
+  // Unwrap {\bf ...}, {\it ...}, {\em ...}, {\rm ...} safely outside math mode
+  let result = src;
+  const switchRx = /\{\s*\\(?:bf|bfseries|it|itshape|em|rm|sf|sc)\b\s*/;
+  let safety = 0;
+  while (safety < 200) {
+    safety++;
+    const match = switchRx.exec(result);
+    if (!match) break;
+    const startBrace = match.index;
+    const read = readBalancedBraces(result, startBrace);
+    if (!read) break;
+    const innerCleaned = read.content.replace(
+      /^\s*\\(?:bf|bfseries|it|itshape|em|rm|sf|sc)\b\s*/,
+      '',
+    );
+    result = result.slice(0, startBrace) + innerCleaned + result.slice(read.endIndex);
+  }
+  return result;
+}
+
+function unwrapTwoArgTextCommand(src: string, cmd: string): string {
+  let result = src;
+  const needle = `\\${cmd}`;
+  let searchFrom = 0;
+  while (true) {
+    const idx = result.indexOf(needle, searchFrom);
+    if (idx === -1) break;
+    const afterCmd = result[idx + needle.length];
+    if (afterCmd && /[a-zA-Z]/.test(afterCmd)) {
+      searchFrom = idx + needle.length;
+      continue;
+    }
+    const arg1 = readBalancedBraces(result, idx + needle.length);
+    if (!arg1) {
+      searchFrom = idx + needle.length;
+      continue;
+    }
+    const arg2 = readBalancedBraces(result, arg1.endIndex);
+    if (!arg2) {
+      searchFrom = idx + needle.length;
+      continue;
+    }
+    result = result.slice(0, idx) + arg2.content + result.slice(arg2.endIndex);
+    searchFrom = idx;
+  }
+  return result;
+}
+
+function normalizeTextOnlySegment(segment: string): string {
+  let s = segment
+    .replace(/~/g, ' ')
+    .replace(/\\qquad\b/g, '  ')
+    .replace(/\\quad\b/g, '  ')
     .replace(/\\noindent\b/g, '')
     .replace(/\\allowdisplaybreaks\b/g, '')
     .replace(/\\newline\b/g, '\n')
     .replace(/\\par\b/g, '\n')
     .replace(/\\hfill\b/g, ' ')
     .replace(/\\vspace\*?\{[^}]*\}/g, '')
-    .replace(/\\hspace\*?\{[^}]*\}/g, ' ')
-    .replace(/\\textcircled\{([^}]*)\}/g, '$1');
+    .replace(/\\hspace\*?\{[^}]*\}/g, '  ')
+    .replace(/\\\\(?:\[[^\]]*\])?/g, '\n')
+    .replace(/\\textcircled\{([^}]*)\}/g, '$1')
+    .replace(/\\begin\{center\}([\s\S]*?)\\end\{center\}/g, '$1')
+    .replace(/\\begin\{flushleft\}([\s\S]*?)\\end\{flushleft\}/g, '$1')
+    .replace(/\\begin\{multicols\}\{\d+\}/g, '')
+    .replace(/\\end\{multicols\}/g, '');
 
-  for (const cmd of ['textbf', 'textit', 'emph', 'underline', 'textrm', 'mbox']) {
+  s = unwrapTwoArgTextCommand(s, 'textcolor');
+  for (const cmd of [
+    'textbf',
+    'textit',
+    'emph',
+    'underline',
+    'textrm',
+    'textsf',
+    'textsc',
+    'texttt',
+    'mbox',
+  ]) {
     s = unwrapSimpleTextCommand(s, cmd);
   }
-
-  // Replace standalone LaTeX line breaks \\ outside math/matrices
-  s = s.replace(/\\begin\{center\}([\s\S]*?)\\end\{center\}/g, '$1');
-  s = s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  s = unwrapLegacySwitchCommands(s);
   return s;
+}
+
+function convertLatexListChoices(src: string, preferTrueFalse = false): string {
+  return src.replace(
+    /\\begin\{(enumerate|tasks)\}(?:\[([^\]]*)\]|\((\d+)\))?([\s\S]*?)\\end\{\1\}/gi,
+    (_m, envName: string, optBracket: string | undefined, _cols, body: string) => {
+      const isTf =
+        preferTrueFalse ||
+        (optBracket ? /[a-d]\s*[.)]/i.test(optBracket) : false);
+      const splitTokens = body.split(/\\(?:item|task)(?![a-zA-Z])/);
+      const items = splitTokens
+        .slice(1)
+        .map((t) => t.trim())
+        .filter(Boolean);
+      if (items.length === 0) return body;
+      const labels = isTf ? ['a)', 'b)', 'c)', 'd)'] : ['A.', 'B.', 'C.', 'D.'];
+      return (
+        '\n' +
+        items
+          .map((itemText, idx) => {
+            const label = labels[idx] || (envName === 'tasks' ? `${idx + 1}.` : `${idx + 1}.`);
+            return `${label} ${itemText}`;
+          })
+          .join('\n')
+      );
+    },
+  );
+}
+
+function normalizeLatexFragment(raw: string): string {
+  // First normalize block/inline math delimiters across the whole string
+  const delimiterNormalized = raw
+    .replace(/\\\[([\s\S]*?)\\\]/g, (_m, inner) => `$$${inner}$$`)
+    .replace(/\\\(([\s\S]*?)\\\)/g, (_m, inner) => `$${inner}$`)
+    .replace(
+      /\\begin\{align\*?\}([\s\S]*?)\\end\{align\*?\}/g,
+      (_m, inner) => `$$\\begin{aligned}${inner}\\end{aligned}$$`,
+    )
+    .replace(
+      /\\begin\{eqnarray\*?\}([\s\S]*?)\\end\{eqnarray\*?\}/g,
+      (_m, inner) => `$$\\begin{aligned}${inner}\\end{aligned}$$`,
+    );
+
+  // Split by math delimiters so we NEVER strip \textbf / \underline / \quad / \\ inside $...$ or $$...$$
+  const mathRanges = computeMathRanges(delimiterNormalized);
+  let out = '';
+  let cursor = 0;
+
+  for (const [start, end] of mathRanges) {
+    if (start > cursor) {
+      out += normalizeTextOnlySegment(delimiterNormalized.slice(cursor, start));
+    }
+    out += delimiterNormalized.slice(start, end);
+    cursor = end;
+  }
+  if (cursor < delimiterNormalized.length) {
+    out += normalizeTextOnlySegment(delimiterNormalized.slice(cursor));
+  }
+
+  return out.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 function extractCommandArgs(
@@ -1049,8 +1246,9 @@ export function parseLatexExamLocal(
 
   // If no \begin{ex} blocks, clean LaTeX wrappers and delegate to smartParseRawTextLocal
   if (exMatches.length === 0) {
+    const withConvertedLists = convertLatexListChoices(source);
     const cleaned = normalizeLatexFragment(
-      source
+      withConvertedLists
         .replace(/\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}/gi, ' [Hình vẽ minh họa] ')
         .replace(/\\includegraphics(?:\[[^\]]*\])?\{[^}]*\}/gi, ' [Hình vẽ minh họa] ')
         .replace(/\\(?:section|subsection|subsubsection)\*?\{([^}]*)\}/gi, '\n$1\n'),
@@ -1149,7 +1347,7 @@ export function parseLatexExamLocal(
     }
 
     // 5. Extract \choice (Part I MCQ)
-    const mcqCmd = extractCommandArgs(block, ['choice'], 4);
+    const mcqCmd = extractCommandArgs(block, ['choice', 'Choice', 'motcot', 'haicot', 'boncot'], 4);
     if (mcqCmd) {
       const stem = cleanStemPrefix(normalizeLatexFragment(mcqCmd.cleanedSrc));
       const dedupKey = stem.toLowerCase().slice(0, 80);
@@ -1163,11 +1361,11 @@ export function parseLatexExamLocal(
       const keys = ['A', 'B', 'C', 'D'] as const;
       const options: McqOption[] = keys.map((key, i) => {
         const rawOpt = mcqCmd.args[i] || '';
-        if (/\\True(?![a-zA-Z])/.test(rawOpt)) {
+        if (/\\True(?![a-zA-Z])/i.test(rawOpt)) {
           correctOption = key;
         }
         const text = cleanOptionPrefix(
-          normalizeLatexFragment(rawOpt.replace(/\\True(?![a-zA-Z])/g, '')),
+          normalizeLatexFragment(rawOpt.replace(/\\True(?![a-zA-Z])/gi, '')),
         );
         return { key, text };
       });
@@ -1224,8 +1422,10 @@ export function parseLatexExamLocal(
       continue;
     }
 
-    // 7. Fallback inside \begin{ex}: check plain text A/B/C/D or a/b/c/d
-    const normalizedBlock = normalizeLatexFragment(block);
+    // 7. Fallback inside \begin{ex}: check enumerate/tasks or plain text A/B/C/D or a/b/c/d
+    const normalizedBlock = normalizeLatexFragment(
+      convertLatexListChoices(block, detectedPart === 'II'),
+    );
     const tfFallback = findOrderedTrueFalseStatements(normalizedBlock);
     const mcqFallback = findOrderedMcqOptions(normalizedBlock);
 

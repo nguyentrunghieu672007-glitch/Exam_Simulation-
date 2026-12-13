@@ -57,6 +57,9 @@ export interface Exam {
   authorId: string;
   isSample?: boolean;
   isPersonal?: boolean;
+  pdfUrl?: string;
+  pdfFileName?: string;
+  showScoreToStudent?: boolean;
   classId?: string;
   assignmentId?: string;
   questions?: ExamQuestion[];
@@ -193,6 +196,7 @@ export interface ClassSubmission {
   correctCount: number;
   totalCount: number;
   durationSeconds: number;
+  answersSummary?: string;
   createdAt?: { seconds: number; nanoseconds: number } | Date | null;
 }
 

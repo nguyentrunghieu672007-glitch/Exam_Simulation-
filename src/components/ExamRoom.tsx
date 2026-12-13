@@ -10,11 +10,16 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Download,
+  ExternalLink,
   Eye,
+  EyeOff,
   FileCheck2,
+  FileText,
   LayoutGrid,
   List,
   Maximize2,
+  Play,
   X,
   XCircle,
 } from 'lucide-react';
@@ -24,7 +29,12 @@ import type {
   ExamQuestion,
   StudentAnswersMap,
 } from '../types/exam';
-import { gradeExam, isValidShortAnswerFormat, normalizeShortAnswer } from '../utils/examParser';
+import {
+  getSafePdfHref,
+  gradeExam,
+  isValidShortAnswerFormat,
+  normalizeShortAnswer,
+} from '../utils/examParser';
 import { MathText } from './MathText';
 
 interface ExamRoomProps {
@@ -64,6 +74,9 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
   const [showSubmitConfirm, setShowSubmitConfirm] = useState(false);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const safePdfHref = useMemo(() => getSafePdfHref(exam.pdfUrl), [exam.pdfUrl]);
+  const canShowScore = exam.showScoreToStudent !== false;
+  const [hasStarted, setHasStarted] = useState<boolean>(() => !getSafePdfHref(exam.pdfUrl));
   const [quickJumpInput, setQuickJumpInput] = useState('');
   const [quickGridOpen, setQuickGridOpen] = useState(false);
 
@@ -79,7 +92,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
   }, [answers, storageKey, submittedResult]);
 
   useEffect(() => {
-    if (submittedResult) return;
+    if (submittedResult || !hasStarted) return;
     const timer = window.setInterval(() => {
       setSecondsLeft((prev) => {
         if (prev <= 1) {
@@ -90,18 +103,18 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [submittedResult]);
+  }, [submittedResult, hasStarted]);
 
   useEffect(() => {
-    if (secondsLeft === 0 && !submittedResult) {
+    if (secondsLeft === 0 && hasStarted && !submittedResult) {
       handleFinalizeSubmit();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [secondsLeft]);
+  }, [secondsLeft, hasStarted]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (submittedResult || viewMode !== 'single') return;
+      if (submittedResult || !hasStarted || viewMode !== 'single') return;
       if (showSubmitConfirm || showExitConfirm || zoomedImageUrl || mobileNavOpen) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -292,7 +305,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            {submittedResult && gradeInfo && (
+            {submittedResult && canShowScore && gradeInfo && (
               <span
                 className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-md ${
                   gradeInfo.isCorrect
@@ -371,15 +384,19 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
             {q.options.map((opt) => {
               const isSelected = ans.mcqChoice === opt.key;
-              const isCorrectKey = submittedResult && q.correctOption === opt.key;
+              const isCorrectKey = submittedResult && canShowScore && q.correctOption === opt.key;
               const isWrongSelected =
-                submittedResult && isSelected && q.correctOption && q.correctOption !== opt.key;
+                submittedResult &&
+                canShowScore &&
+                isSelected &&
+                q.correctOption &&
+                q.correctOption !== opt.key;
 
               let cardClass =
                 'border-slate-200 bg-white text-slate-800 hover:border-slate-300 hover:bg-slate-50';
               let badgeClass = 'border-slate-300 bg-slate-50 text-slate-700';
 
-              if (submittedResult) {
+              if (submittedResult && canShowScore) {
                 if (isCorrectKey) {
                   cardClass = 'border-emerald-500 bg-emerald-50/70 text-emerald-950';
                   badgeClass = 'border-emerald-600 bg-emerald-600 text-white';
@@ -408,10 +425,10 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                   <span className="text-[15px] leading-snug flex-1 pt-0.5">
                     <MathText text={opt.text} />
                   </span>
-                  {submittedResult && isCorrectKey && (
+                  {submittedResult && canShowScore && isCorrectKey && (
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-1" />
                   )}
-                  {submittedResult && isWrongSelected && (
+                  {submittedResult && canShowScore && isWrongSelected && (
                     <XCircle className="w-4 h-4 text-red-600 shrink-0 mt-1" />
                   )}
                 </button>
@@ -434,14 +451,14 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
               {q.statements.map((st) => {
                 const chosen = ans.tfChoices?.[st.id];
                 const hasChosen = typeof chosen === 'boolean';
-                const isSubCorrect = submittedResult && hasChosen && chosen === st.isTrue;
-                const isSubWrong = submittedResult && (!hasChosen || chosen !== st.isTrue);
+                const isSubCorrect =
+                  submittedResult && canShowScore && hasChosen && chosen === st.isTrue;
 
                 return (
                   <div
                     key={st.id}
                     className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 ${
-                      submittedResult
+                      submittedResult && canShowScore
                         ? isSubCorrect
                           ? 'bg-emerald-50/40'
                           : 'bg-red-50/40'
@@ -458,7 +475,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                      {submittedResult && (
+                      {submittedResult && canShowScore && (
                         <span
                           className={`text-xs font-medium mr-1 ${
                             isSubCorrect ? 'text-emerald-700' : 'text-red-700'
@@ -524,7 +541,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                     <div
                       key={slot}
                       className={`w-12 h-14 rounded-lg border-2 flex items-center justify-center font-mono-code text-xl font-semibold transition-colors ${
-                        submittedResult
+                        submittedResult && canShowScore
                           ? gradeInfo?.isCorrect
                             ? 'border-emerald-500 bg-emerald-50 text-emerald-800'
                             : 'border-red-400 bg-red-50 text-red-800'
@@ -599,7 +616,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
               </p>
             )}
 
-            {submittedResult && (
+            {submittedResult && canShowScore && (
               <div className="pt-2 border-t border-slate-200 flex items-center gap-3 text-sm">
                 <span className="text-slate-600">Đáp án chuẩn:</span>
                 <span className="font-mono-code font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded">
@@ -616,7 +633,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
         )}
 
         {/* Exact Right/Wrong & Correct Answer Block after Submission (No AI Explanations) */}
-        {submittedResult && gradeInfo && (
+        {submittedResult && canShowScore && gradeInfo && (
           <div className="pt-3 border-t border-slate-100">
             <div
               className={`rounded-lg border px-4 py-3 text-sm flex flex-wrap items-center justify-between gap-2 ${
@@ -709,7 +726,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
             const gradeInfo = submittedResult?.perQuestion[q.id];
 
             let btnStyle = 'bg-white border-slate-200 text-slate-700 hover:border-slate-400';
-            if (submittedResult && gradeInfo) {
+            if (submittedResult && canShowScore && gradeInfo) {
               btnStyle = gradeInfo.isCorrect
                 ? 'bg-emerald-600 border-emerald-600 text-white'
                 : gradeInfo.earnedPoints > 0
@@ -746,7 +763,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
   };
 
   const filteredQuestionsForReview = useMemo(() => {
-    if (!submittedResult) return questions;
+    if (!submittedResult || !canShowScore) return questions;
     if (reviewFilter === 'wrong') {
       return questions.filter((q) => !submittedResult.perQuestion[q.id]?.isCorrect);
     }
@@ -754,7 +771,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
       return questions.filter((q) => submittedResult.perQuestion[q.id]?.isCorrect);
     }
     return questions;
-  }, [questions, submittedResult, reviewFilter]);
+  }, [questions, submittedResult, canShowScore, reviewFilter]);
 
   const currentQuestion = questions[activeIndex] || questions[0];
 
@@ -784,40 +801,64 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
+            {safePdfHref && (
+              <a
+                href={safePdfHref}
+                download={exam.pdfFileName || `${exam.title}.pdf`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-800 hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0"
+                title="Tải đề PDF đính kèm"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Tải PDF</span>
+              </a>
+            )}
             {!submittedResult ? (
-              <>
-                <div
-                  className={`flex items-center gap-2 px-3.5 py-2 rounded-lg border text-sm font-mono-code font-semibold tabular-nums whitespace-nowrap shrink-0 ${
-                    isCriticalTime
-                      ? 'bg-red-50 border-red-200 text-red-700'
-                      : isLowTime
-                        ? 'bg-amber-50 border-amber-200 text-amber-800'
-                        : 'bg-slate-50 border-slate-200 text-slate-900'
-                  }`}
-                >
-                  <Clock className="w-4 h-4" />
-                  <span>{formatCountdown(secondsLeft)}</span>
-                </div>
+              hasStarted ? (
+                <>
+                  <div
+                    className={`flex items-center gap-2 px-3.5 py-2 rounded-lg border text-sm font-mono-code font-semibold tabular-nums whitespace-nowrap shrink-0 ${
+                      isCriticalTime
+                        ? 'bg-red-50 border-red-200 text-red-700'
+                        : isLowTime
+                          ? 'bg-amber-50 border-amber-200 text-amber-800'
+                          : 'bg-slate-50 border-slate-200 text-slate-900'
+                    }`}
+                  >
+                    <Clock className="w-4 h-4" />
+                    <span>{formatCountdown(secondsLeft)}</span>
+                  </div>
 
+                  <button
+                    type="button"
+                    onClick={() => setMobileNavOpen(true)}
+                    className="lg:hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0"
+                  >
+                    <LayoutGrid className="w-4 h-4" />
+                    Câu hỏi
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowSubmitConfirm(true)}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-700 text-white text-xs sm:text-sm font-semibold hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <FileCheck2 className="w-4 h-4" />
+                    Nộp bài
+                  </button>
+                </>
+              ) : (
                 <button
                   type="button"
-                  onClick={() => setMobileNavOpen(true)}
-                  className="lg:hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0"
-                >
-                  <LayoutGrid className="w-4 h-4" />
-                  Câu hỏi
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setShowSubmitConfirm(true)}
+                  onClick={() => setHasStarted(true)}
                   className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-700 text-white text-xs sm:text-sm font-semibold hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
                 >
-                  <FileCheck2 className="w-4 h-4" />
-                  Nộp bài
+                  <Play className="w-4 h-4" />
+                  Bắt đầu làm bài
                 </button>
-              </>
+              )
             ) : (
               <button
                 type="button"
@@ -833,90 +874,217 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
 
       {/* Main Content */}
       <div className="max-w-[1320px] w-full mx-auto px-4 sm:px-6 py-6 flex-1">
-        {/* Result Summary Banner */}
-        {submittedResult && (
-          <section className="bg-white border border-slate-200 rounded-xl p-6 mb-6 space-y-5">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-slate-100">
-              <div>
-                <div className="text-xs font-medium text-emerald-700 mb-1">
-                  Đã chấm điểm theo quy chuẩn THPT 2025
-                </div>
-                <h2 className="text-2xl font-display font-bold text-slate-900">
-                  Kết quả bài thi của bạn
-                </h2>
-                <p className="text-xs text-slate-500 mt-1">
-                  Trắc nghiệm ABCD: 0,25đ/câu · Đúng/Sai: sai 0 ý 1,0đ, sai 1 ý 0,5đ, sai 2 ý 0,25đ, sai 3 ý 0,1đ, sai 4 ý 0đ · Trả lời ngắn: 0,5đ/câu
-                </p>
+        {/* Pre-Exam Screen with PDF Download Before Starting */}
+        {!hasStarted && safePdfHref ? (
+          <section className="max-w-2xl mx-auto bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6 my-4">
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-blue-700">
+                Chuẩn bị làm bài · {exam.subject}
               </div>
-              <div className="flex items-baseline gap-2">
-                <span className="text-4xl font-display font-bold text-blue-700 tabular-nums">
-                  {submittedResult.totalScore}
-                </span>
-                <span className="text-sm text-slate-500 tabular-nums">
-                  / {submittedResult.maxScore} điểm
-                </span>
+              <h2 className="text-2xl font-display font-bold text-slate-900">
+                {exam.title}
+              </h2>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Thời gian làm bài: <strong className="text-slate-900">{exam.durationMinutes} phút</strong> · Tổng số: <strong className="text-slate-900">{questions.length} câu hỏi</strong>.
+                Đồng hồ sẽ bắt đầu đếm ngược khi bạn bấm &quot;Bắt đầu làm bài&quot;.
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-5 space-y-3">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-lg bg-blue-700 text-white flex items-center justify-center shrink-0">
+                  <FileText className="w-5 h-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-semibold text-blue-900">
+                    Tài liệu / Đề gốc PDF đính kèm
+                  </div>
+                  <div className="text-sm font-medium text-slate-800 truncate mt-0.5">
+                    {exam.pdfFileName || 'de-thi.pdf'}
+                  </div>
+                  <p className="text-xs text-slate-600 mt-1">
+                    Bạn có thể tải file PDF về máy hoặc mở xem trước khi bắt đầu làm bài.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                <a
+                  href={safePdfHref}
+                  download={exam.pdfFileName || 'de-thi.pdf'}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white border border-blue-300 text-xs sm:text-sm font-semibold text-blue-800 hover:bg-blue-100 transition-colors"
+                >
+                  <Download className="w-4 h-4" />
+                  Tải xuống PDF
+                </a>
+                <a
+                  href={safePdfHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
+                >
+                  <ExternalLink className="w-4 h-4" />
+                  Mở xem tab mới
+                </a>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-              <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
-                <div className="text-xs text-slate-500">Phần I (ABCD)</div>
-                <div className="text-lg font-display font-bold text-slate-900 tabular-nums mt-0.5">
-                  {submittedResult.part1Score} đ
-                </div>
-              </div>
-              <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
-                <div className="text-xs text-slate-500">Phần II (Đúng/Sai)</div>
-                <div className="text-lg font-display font-bold text-slate-900 tabular-nums mt-0.5">
-                  {submittedResult.part2Score} đ
-                </div>
-              </div>
-              <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
-                <div className="text-xs text-slate-500">Phần III (Trả lời ngắn)</div>
-                <div className="text-lg font-display font-bold text-slate-900 tabular-nums mt-0.5">
-                  {submittedResult.part3Score} đ
-                </div>
-              </div>
-              <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
-                <div className="text-xs text-slate-500">Số câu đúng trọn vẹn</div>
-                <div className="text-lg font-display font-bold text-slate-900 tabular-nums mt-0.5">
-                  {submittedResult.correctCount} / {submittedResult.totalCount}
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-                {(
-                  [
-                    { id: 'all', label: `Tất cả (${questions.length})` },
-                    {
-                      id: 'wrong',
-                      label: `Cần xem lại (${questions.length - submittedResult.correctCount})`,
-                    },
-                    { id: 'correct', label: `Đúng (${submittedResult.correctCount})` },
-                  ] as const
-                ).map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setReviewFilter(tab.id)}
-                    className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                      reviewFilter === tab.id
-                        ? 'bg-white text-slate-900 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
-              <span className="text-xs text-slate-500">
-                Các câu chưa đạt điểm tối đa đã được tự động lưu vào mục Ôn tập sai.
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={onExit}
+                className="px-4 py-2.5 rounded-lg border border-slate-200 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Quay lại
+              </button>
+              <button
+                type="button"
+                onClick={() => setHasStarted(true)}
+                className="inline-flex items-center gap-2 px-6 py-2.5 rounded-lg bg-blue-700 text-white text-sm font-semibold hover:bg-blue-800 transition-colors"
+              >
+                <Play className="w-4 h-4" />
+                Bắt đầu làm bài ngay
+              </button>
             </div>
           </section>
-        )}
+        ) : (
+          <>
+            {/* Top PDF Banner while in exam */}
+            {safePdfHref && !submittedResult && (
+              <div className="mb-5 bg-white border border-blue-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 text-xs sm:text-sm text-slate-700 min-w-0">
+                  <FileText className="w-4 h-4 text-blue-700 shrink-0" />
+                  <span className="truncate">
+                    <strong>Tài liệu PDF đính kèm:</strong> {exam.pdfFileName || 'de-thi.pdf'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <a
+                    href={safePdfHref}
+                    download={exam.pdfFileName || 'de-thi.pdf'}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50 border border-blue-200 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Tải PDF
+                  </a>
+                  <a
+                    href={safePdfHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    Xem
+                  </a>
+                </div>
+              </div>
+            )}
+
+            {/* Result Summary Banner */}
+            {submittedResult && (
+              canShowScore ? (
+                <section className="bg-white border border-slate-200 rounded-xl p-6 mb-6 space-y-5">
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-slate-100">
+                    <div>
+                      <div className="text-xs font-medium text-emerald-700 mb-1">
+                        Đã chấm điểm theo quy chuẩn THPT 2025
+                      </div>
+                      <h2 className="text-2xl font-display font-bold text-slate-900">
+                        Kết quả bài thi của bạn
+                      </h2>
+                      <p className="text-xs text-slate-500 mt-1">
+                        Trắc nghiệm ABCD: 0,25đ/câu · Đúng/Sai: sai 0 ý 1,0đ, sai 1 ý 0,5đ, sai 2 ý 0,25đ, sai 3 ý 0,1đ, sai 4 ý 0đ · Trả lời ngắn: 0,5đ/câu
+                      </p>
+                    </div>
+                    <div className="flex items-baseline gap-2">
+                      <span className="text-4xl font-display font-bold text-blue-700 tabular-nums">
+                        {submittedResult.totalScore}
+                      </span>
+                      <span className="text-sm text-slate-500 tabular-nums">
+                        / {submittedResult.maxScore} điểm
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                    <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
+                      <div className="text-xs text-slate-500">Phần I (ABCD)</div>
+                      <div className="text-lg font-display font-bold text-slate-900 tabular-nums mt-0.5">
+                        {submittedResult.part1Score} đ
+                      </div>
+                    </div>
+                    <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
+                      <div className="text-xs text-slate-500">Phần II (Đúng/Sai)</div>
+                      <div className="text-lg font-display font-bold text-slate-900 tabular-nums mt-0.5">
+                        {submittedResult.part2Score} đ
+                      </div>
+                    </div>
+                    <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
+                      <div className="text-xs text-slate-500">Phần III (Trả lời ngắn)</div>
+                      <div className="text-lg font-display font-bold text-slate-900 tabular-nums mt-0.5">
+                        {submittedResult.part3Score} đ
+                      </div>
+                    </div>
+                    <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
+                      <div className="text-xs text-slate-500">Số câu đúng trọn vẹn</div>
+                      <div className="text-lg font-display font-bold text-slate-900 tabular-nums mt-0.5">
+                        {submittedResult.correctCount} / {submittedResult.totalCount}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                    <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                      {(
+                        [
+                          { id: 'all', label: `Tất cả (${questions.length})` },
+                          {
+                            id: 'wrong',
+                            label: `Cần xem lại (${questions.length - submittedResult.correctCount})`,
+                          },
+                          { id: 'correct', label: `Đúng (${submittedResult.correctCount})` },
+                        ] as const
+                      ).map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setReviewFilter(tab.id)}
+                          className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                            reviewFilter === tab.id
+                              ? 'bg-white text-slate-900 shadow-sm'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+                    <span className="text-xs text-slate-500">
+                      Các câu chưa đạt điểm tối đa đã được tự động lưu vào mục Ôn tập sai.
+                    </span>
+                  </div>
+                </section>
+              ) : (
+                <section className="bg-white border border-slate-200 rounded-xl p-6 mb-6 space-y-3">
+                  <div className="flex items-start gap-3">
+                    <div className="w-10 h-10 rounded-full bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                      <CheckCircle2 className="w-5 h-5" />
+                    </div>
+                    <div className="space-y-1 flex-1">
+                      <h2 className="text-xl font-display font-bold text-slate-900">
+                        Đã nộp bài thi thành công
+                      </h2>
+                      <p className="text-sm text-slate-600 flex items-center gap-1.5">
+                        <EyeOff className="w-4 h-4 text-slate-500 shrink-0" />
+                        <span>
+                          Bài làm của bạn đã được lưu lại và gửi tới Admin. Điểm số và đáp án chi tiết đang được giáo viên ẩn đối với đề này.
+                        </span>
+                      </p>
+                    </div>
+                  </div>
+                </section>
+              )
+            )}
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left / Main Question Viewport */}
@@ -1022,7 +1190,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
 
                       let chipStyle =
                         'border-slate-200 bg-white text-slate-700 hover:border-slate-400';
-                      if (submittedResult && gradeInfo) {
+                      if (submittedResult && canShowScore && gradeInfo) {
                         chipStyle = gradeInfo.isCorrect
                           ? 'border-emerald-600 bg-emerald-600 text-white'
                           : gradeInfo.earnedPoints > 0
@@ -1079,7 +1247,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
 
                       let chipStyle =
                         'border-slate-200 bg-white text-slate-700 hover:border-slate-400';
-                      if (submittedResult && gradeInfo) {
+                      if (submittedResult && canShowScore && gradeInfo) {
                         chipStyle = gradeInfo.isCorrect
                           ? 'border-emerald-600 bg-emerald-600 text-white'
                           : gradeInfo.earnedPoints > 0
@@ -1196,6 +1364,8 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
             </div>
           </aside>
         </div>
+          </>
+        )}
       </div>
 
       {/* Mobile Navigator Drawer */}
@@ -1266,7 +1436,10 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
               <strong className="font-mono-code text-slate-900">
                 {formatCountdown(secondsLeft)}
               </strong>
-              . Sau khi nộp bài, hệ thống sẽ chấm điểm ngay lập tức.
+              .{' '}
+              {canShowScore
+                ? 'Sau khi nộp bài, hệ thống sẽ chấm điểm ngay lập tức.'
+                : 'Sau khi nộp bài, kết quả sẽ được lưu và gửi tới giáo viên.'}
             </p>
             <div className="flex items-center justify-end gap-3 pt-2">
               <button

@@ -66,11 +66,17 @@ service cloud.firestore {
           && request.resource.data.keys().hasAll(['title', 'subject', 'grade', 'durationMinutes', 'status', 'totalQuestions', 'authorId', 'createdAt', 'updatedAt'])
           && request.resource.data.authorId == uid
           && request.resource.data.title is string && request.resource.data.title.size() <= 200
+          && (!('pdfUrl' in request.resource.data) || (request.resource.data.pdfUrl is string && request.resource.data.pdfUrl.size() <= 780000))
+          && (!('pdfFileName' in request.resource.data) || (request.resource.data.pdfFileName is string && request.resource.data.pdfFileName.size() <= 200))
+          && (!('showScoreToStudent' in request.resource.data) || request.resource.data.showScoreToStudent is bool)
           && request.resource.data.createdAt == request.time
           && request.resource.data.updatedAt == request.time;
         allow update: if isSignedIn() && request.auth.uid == uid
           && request.resource.data.authorId == resource.data.authorId
           && request.resource.data.createdAt == resource.data.createdAt
+          && (!('pdfUrl' in request.resource.data) || (request.resource.data.pdfUrl is string && request.resource.data.pdfUrl.size() <= 780000))
+          && (!('pdfFileName' in request.resource.data) || (request.resource.data.pdfFileName is string && request.resource.data.pdfFileName.size() <= 200))
+          && (!('showScoreToStudent' in request.resource.data) || request.resource.data.showScoreToStudent is bool)
           && request.resource.data.updatedAt == request.time;
         allow delete: if isSignedIn() && request.auth.uid == uid;
 
@@ -157,7 +163,11 @@ service cloud.firestore {
 
     match /exams/{examId} {
       allow get, list: if isSignedIn() && (resource.data.status == 'published' || isAdmin());
-      allow create, update, delete: if isValidId(examId) && isAdmin();
+      allow create, update: if isValidId(examId) && isAdmin()
+        && (!('pdfUrl' in request.resource.data) || (request.resource.data.pdfUrl is string && request.resource.data.pdfUrl.size() <= 780000))
+        && (!('pdfFileName' in request.resource.data) || (request.resource.data.pdfFileName is string && request.resource.data.pdfFileName.size() <= 200))
+        && (!('showScoreToStudent' in request.resource.data) || request.resource.data.showScoreToStudent is bool);
+      allow delete: if isValidId(examId) && isAdmin();
 
       match /questions/{questionId} {
         allow get, list: if isSignedIn()
@@ -247,7 +257,11 @@ service cloud.firestore {
           isAdmin() ||
           exists(/databases/$(database)/documents/classrooms/$(classId)/members/$(request.auth.uid))
         );
-        allow create, update, delete: if isValidId(assignmentId) && isAdmin();
+        allow create, update: if isValidId(assignmentId) && isAdmin()
+          && (!('pdfUrl' in request.resource.data) || (request.resource.data.pdfUrl is string && request.resource.data.pdfUrl.size() <= 780000))
+          && (!('pdfFileName' in request.resource.data) || (request.resource.data.pdfFileName is string && request.resource.data.pdfFileName.size() <= 200))
+          && (!('showScoreToStudent' in request.resource.data) || request.resource.data.showScoreToStudent is bool);
+        allow delete: if isValidId(assignmentId) && isAdmin();
 
         match /questions/{questionId} {
           allow get, list: if isSignedIn() && (
@@ -267,6 +281,7 @@ service cloud.firestore {
           && request.resource.data.classId == classId
           && request.resource.data.studentUid == request.auth.uid
           && request.resource.data.score is number && request.resource.data.score >= 0 && request.resource.data.score <= 100
+          && (!('answersSummary' in request.resource.data) || (request.resource.data.answersSummary is string && request.resource.data.answersSummary.size() <= 40000))
           && request.resource.data.createdAt == request.time;
         allow update: if false;
         allow delete: if isAdmin();

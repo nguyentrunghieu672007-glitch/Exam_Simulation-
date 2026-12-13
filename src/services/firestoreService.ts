@@ -14,8 +14,9 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
+import { getDownloadURL, ref as storageRef, uploadBytes } from 'firebase/storage';
 import { updateProfile, type User } from 'firebase/auth';
-import { db, handleFirestoreError, isUserAdmin, OperationType } from '../firebase';
+import { db, handleFirestoreError, isUserAdmin, OperationType, storage } from '../firebase';
 import type {
   ClassAssignment,
   ClassInvite,
@@ -172,6 +173,10 @@ export async function saveExamWithQuestions(params: {
       ? doc(db, 'users', uid, 'personalExams', targetId)
       : doc(db, 'exams', targetId);
 
+    const safePdfUrl = (examMeta.pdfUrl || '').trim().slice(0, 780000);
+    const safePdfName = (examMeta.pdfFileName || '').trim().slice(0, 200);
+    const showScoreToStudent = examMeta.showScoreToStudent !== false;
+
     if (isNew) {
       await setDoc(examRef, {
         title: examMeta.title.slice(0, 200),
@@ -181,6 +186,9 @@ export async function saveExamWithQuestions(params: {
         description: (examMeta.description || '').slice(0, 600),
         durationMinutes: examMeta.durationMinutes,
         status: examMeta.status,
+        pdfUrl: safePdfUrl,
+        pdfFileName: safePdfName,
+        showScoreToStudent,
         totalQuestions: questions.length,
         part1Count: questions.filter((q) => q.part === 'I').length,
         part2Count: questions.filter((q) => q.part === 'II').length,
@@ -198,6 +206,9 @@ export async function saveExamWithQuestions(params: {
         description: (examMeta.description || '').slice(0, 600),
         durationMinutes: examMeta.durationMinutes,
         status: examMeta.status,
+        pdfUrl: safePdfUrl,
+        pdfFileName: safePdfName,
+        showScoreToStudent,
         totalQuestions: questions.length,
         part1Count: questions.filter((q) => q.part === 'I').length,
         part2Count: questions.filter((q) => q.part === 'II').length,
@@ -360,6 +371,7 @@ export async function recordExamAttemptAndMistakes(params: {
         correctCount: grading.correctCount,
         totalCount: grading.totalCount,
         durationSeconds: Math.max(0, Math.round(durationSeconds)),
+        answersSummary: JSON.stringify(answers).slice(0, 39000),
         createdAt: serverTimestamp(),
       });
     }
@@ -1027,6 +1039,9 @@ export async function assignExamToClass(params: {
       description: (sourceExam.description || '').slice(0, 600),
       durationMinutes: sourceExam.durationMinutes,
       status: 'published',
+      pdfUrl: (sourceExam.pdfUrl || '').slice(0, 780000),
+      pdfFileName: (sourceExam.pdfFileName || '').slice(0, 200),
+      showScoreToStudent: sourceExam.showScoreToStudent !== false,
       totalQuestions: questions.length,
       part1Count: questions.filter((q) => q.part === 'I').length,
       part2Count: questions.filter((q) => q.part === 'II').length,
@@ -1101,6 +1116,57 @@ export async function removeClassAssignment(
     await deleteDoc(doc(db, 'classrooms', classroom.id, 'assignments', assignmentId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function updateClassAssignmentScoreVisibility(
+  classId: string,
+  assignmentId: string,
+  showScoreToStudent: boolean,
+): Promise<void> {
+  const path = `classrooms/${classId}/assignments/${assignmentId}`;
+  try {
+    await updateDoc(doc(db, 'classrooms', classId, 'assignments', assignmentId), {
+      showScoreToStudent,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function uploadExamPdfFile(
+  file: File,
+  uid: string,
+): Promise<{ pdfUrl: string; pdfFileName: string }> {
+  const safeName = file.name.slice(0, 200) || 'de-thi.pdf';
+  // For files <= 550KB, store directly as data URL for guaranteed persistence regardless of Storage bucket CORS/rules
+  if (file.size <= 550 * 1024) {
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(new Error('Không thể đọc file PDF.'));
+      reader.readAsDataURL(file);
+    });
+    return { pdfUrl: dataUrl, pdfFileName: safeName };
+  }
+
+  // For larger PDFs (> 550KB), attempt Firebase Storage with timeout
+  try {
+    const cleanFileName = safeName.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const fileRef = storageRef(storage, `exam_pdfs/${uid}/${Date.now()}_${cleanFileName}`);
+    const uploadPromise = uploadBytes(fileRef, file, { contentType: 'application/pdf' }).then(
+      () => getDownloadURL(fileRef),
+    );
+    const timeoutPromise = new Promise<never>((_, reject) =>
+      window.setTimeout(() => reject(new Error('STORAGE_TIMEOUT')), 9000),
+    );
+    const url = await Promise.race([uploadPromise, timeoutPromise]);
+    return { pdfUrl: url, pdfFileName: safeName };
+  } catch {
+    throw new Error(
+      'File PDF lớn hơn 550KB và Firebase Storage chưa bật quyền lưu trữ. Hãy dán đường dẫn PDF (Google Drive / URL trực tiếp) hoặc nén PDF dưới 550KB.',
+    );
   }
 }
 

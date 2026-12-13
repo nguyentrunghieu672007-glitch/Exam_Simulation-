@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { isUserAdmin } from '../firebase';
-import { saveExamWithQuestions } from '../services/firestoreService';
+import { saveExamWithQuestions, uploadExamPdfFile } from '../services/firestoreService';
 import type {
   Exam,
   ExamGrade,
@@ -40,6 +40,7 @@ import {
   compressQuestionImage,
   cropFigureFromPage,
   filesToExamPages,
+  getSafePdfHref,
   isValidShortAnswerFormat,
   parseAnswerKeyLocal,
   parseLatexExamLocal,
@@ -181,6 +182,10 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
   const [description, setDescription] = useState('');
   const [durationMinutes, setDurationMinutes] = useState(90);
   const [status, setStatus] = useState<ExamStatus>('published');
+  const [pdfUrl, setPdfUrl] = useState('');
+  const [pdfFileName, setPdfFileName] = useState('');
+  const [uploadingPdf, setUploadingPdf] = useState(false);
+  const [showScoreToStudent, setShowScoreToStudent] = useState(true);
 
   const [questions, setQuestions] = useState<ExamQuestion[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -215,6 +220,9 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     setDescription(ex.description || '');
     setDurationMinutes(ex.durationMinutes || 90);
     setStatus(ex.status || 'published');
+    setPdfUrl(ex.pdfUrl || '');
+    setPdfFileName(ex.pdfFileName || '');
+    setShowScoreToStudent(ex.showScoreToStudent !== false);
     setQuestions(qs);
     setExpandedExplanationIds(qs.map((q) => q.id));
     setParseStatusMsg(
@@ -222,6 +230,29 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     );
     setErrorMsg(null);
   }, [editingExam]);
+
+  const handleAttachPdfFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+      setErrorMsg('Vui lòng chọn tệp định dạng .pdf.');
+      return;
+    }
+    setErrorMsg(null);
+    setUploadingPdf(true);
+    try {
+      const uid = user?.uid || 'local';
+      const uploaded = await uploadExamPdfFile(file, uid);
+      setPdfUrl(uploaded.pdfUrl);
+      setPdfFileName(uploaded.pdfFileName);
+      setParseStatusMsg(`Đã đính kèm file PDF "${uploaded.pdfFileName}" để học sinh tải trước khi làm bài.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể đính kèm file PDF.');
+    } finally {
+      setUploadingPdf(false);
+    }
+  };
 
   const appendLatexSnippetToExplanation = (qId: string, snippet: string) => {
     updateQuestion(qId, (cur) => {
@@ -455,6 +486,18 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
 
       if (mediaFiles.length > 0) {
         setParseStatusMsg('Đang xử lý ảnh / chuyển trang PDF...');
+        const firstPdf = mediaFiles.find(
+          (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'),
+        );
+        if (firstPdf && !pdfUrl && firstPdf.size <= 550 * 1024) {
+          const uploaded = await uploadExamPdfFile(firstPdf, user?.uid || 'local').catch(
+            () => null,
+          );
+          if (uploaded) {
+            setPdfUrl(uploaded.pdfUrl);
+            setPdfFileName(uploaded.pdfFileName);
+          }
+        }
         const converted = await filesToExamPages(mediaFiles);
         setPages((prev) => [
           ...prev,
@@ -1078,6 +1121,12 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
       return;
     }
 
+    const trimmedPdf = pdfUrl.trim();
+    if (trimmedPdf && !getSafePdfHref(trimmedPdf)) {
+      setErrorMsg('Đường dẫn PDF cần bắt đầu bằng https://, http:// hoặc tải file .pdf hợp lệ.');
+      return;
+    }
+
     setIsSaving(true);
     setErrorMsg(null);
     try {
@@ -1093,6 +1142,9 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
           description: description.trim() || `Đề ${subject} gồm ${counts.totalQuestions} câu chuẩn cấu trúc 3 phần.`,
           durationMinutes: Number(durationMinutes) || 90,
           status: saveAsPersonal ? 'published' : status,
+          pdfUrl: trimmedPdf || '',
+          pdfFileName: pdfFileName.trim() || (trimmedPdf ? 'de-thi.pdf' : ''),
+          showScoreToStudent,
           ...counts,
         },
         questions: reindexQuestions(questions),
@@ -1120,6 +1172,9 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
       sourceCode,
       durationMinutes: Number(durationMinutes) || 90,
       status: 'draft',
+      pdfUrl: pdfUrl.trim() || undefined,
+      pdfFileName: pdfFileName.trim() || undefined,
+      showScoreToStudent,
       ...counts,
       authorId: user?.uid || 'preview',
       isSample: true,
@@ -1142,6 +1197,9 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                 onClearEditingExam();
                 setQuestions([]);
                 setExpandedExplanationIds([]);
+                setPdfUrl('');
+                setPdfFileName('');
+                setShowScoreToStudent(true);
                 setExamTitle('Đề thi thử THPT Quốc Gia 2026 — Đề mới');
                 setParseStatusMsg(null);
               }}
@@ -1426,6 +1484,99 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
               onChange={(e) => setSourceCode(e.target.value)}
               className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
+          </div>
+        </div>
+
+        {/* Attached PDF for Pre-Exam Download & Student Score Visibility */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200">
+          <div className="lg:col-span-8 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                <FileText className="w-3.5 h-3.5 text-blue-700" />
+                <span>File PDF đề thi / tài liệu cho học sinh tải ở đầu bài (tùy chọn)</span>
+              </label>
+              {pdfUrl && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPdfUrl('');
+                    setPdfFileName('');
+                  }}
+                  className="text-xs font-medium text-red-600 hover:underline"
+                >
+                  Gỡ file PDF
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                value={pdfUrl.startsWith('data:') ? '' : pdfUrl}
+                onChange={(e) => {
+                  setPdfUrl(e.target.value);
+                  if (!pdfFileName && e.target.value.trim()) {
+                    setPdfFileName('de-thi.pdf');
+                  }
+                }}
+                placeholder={
+                  pdfUrl.startsWith('data:')
+                    ? `Đã đính kèm file: ${pdfFileName || 'de-thi.pdf'}`
+                    : 'Dán link PDF (Google Drive / URL trực tiếp) hoặc tải file .pdf bên cạnh...'
+                }
+                disabled={pdfUrl.startsWith('data:')}
+                className="flex-1 px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:bg-emerald-50 disabled:text-emerald-800 disabled:font-medium"
+              />
+              <label className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-800 hover:bg-blue-100 cursor-pointer whitespace-nowrap shrink-0">
+                <Upload className="w-3.5 h-3.5" />
+                <span>{uploadingPdf ? 'Đang tải PDF...' : 'Chọn file PDF'}</span>
+                <input
+                  type="file"
+                  accept="application/pdf,.pdf"
+                  disabled={uploadingPdf}
+                  onChange={handleAttachPdfFile}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            {getSafePdfHref(pdfUrl) && (
+              <div className="flex flex-wrap items-center gap-3 text-xs text-emerald-700">
+                <span className="font-medium">
+                  Đã gắn PDF: {pdfFileName || 'de-thi.pdf'}
+                </span>
+                <a
+                  href={getSafePdfHref(pdfUrl)!}
+                  download={pdfFileName || 'de-thi.pdf'}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-semibold text-blue-700 hover:underline"
+                >
+                  Kiểm tra tải thử PDF
+                </a>
+              </div>
+            )}
+          </div>
+
+          <div className="lg:col-span-4 flex flex-col justify-center gap-2 lg:border-l lg:border-slate-200 lg:pl-4">
+            <label className="flex items-start gap-2.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={showScoreToStudent}
+                onChange={(e) => setShowScoreToStudent(e.target.checked)}
+                className="mt-0.5 w-4 h-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+              />
+              <div className="space-y-0.5">
+                <div className="text-xs font-semibold text-slate-900">
+                  Hiện điểm cho học sinh khi làm xong
+                </div>
+                <p className="text-[11px] text-slate-500 leading-snug">
+                  {showScoreToStudent
+                    ? 'Học sinh xem được tổng điểm, đáp án đúng/sai và lời giải ngay sau khi nộp bài.'
+                    : 'Ẩn điểm và đáp án khỏi học sinh; chỉ Admin xem được chi tiết từng câu.'}
+                </p>
+              </div>
+            </label>
           </div>
         </div>
 

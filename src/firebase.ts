@@ -7,6 +7,7 @@ import {
   type User,
 } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import { getStorage } from 'firebase/storage';
 
 const firebaseConfig = {
   apiKey: 'AIzaSyCwcLW0oxbciM5GSxaKkt4lgfcALw2eb8U',
@@ -20,6 +21,7 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, 'ai-studio-139f65b0-14cc-42b2-98b9-5dcec53aadd0');
 export const auth = getAuth(app);
+export const storage = getStorage(app);
 
 export const ADMIN_EMAILS = ['nguyentrunghieu672007@gmail.com'];
 

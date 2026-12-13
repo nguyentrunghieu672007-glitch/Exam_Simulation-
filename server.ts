@@ -41,13 +41,13 @@ function stripStemPrefix(stem: string): string {
 
 function stripOptionPrefix(text: string): string {
   return normalizeMathString(
-    text.replace(/^\s*(?:\*{0,2})[A-D](?:\*{0,2})\s*[.:)\]]\s*/i, ''),
+    text.replace(/^\s*(?:\*{0,2})[A-D](?:\*{0,2})\s*[.:)\]]\s*(?=\s|[$\\(\-\d])/, ''),
   );
 }
 
 function stripStatementPrefix(text: string): string {
   return normalizeMathString(
-    text.replace(/^\s*(?:\*{0,2})[a-d](?:\*{0,2})\s*[.)\]]\s*/i, ''),
+    text.replace(/^\s*(?:\*{0,2})[a-d](?:\*{0,2})\s*[.)\]]\s+/, ''),
   );
 }
 
