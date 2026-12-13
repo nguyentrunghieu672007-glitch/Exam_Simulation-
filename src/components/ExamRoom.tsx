@@ -20,6 +20,7 @@ import {
   List,
   Maximize2,
   Play,
+  Printer,
   X,
   XCircle,
 } from 'lucide-react';
@@ -35,6 +36,7 @@ import {
   isValidShortAnswerFormat,
   normalizeShortAnswer,
 } from '../utils/examParser';
+import { ExamPdfPrintModal } from './ExamPdfPrintModal';
 import { MathText } from './MathText';
 
 interface ExamRoomProps {
@@ -76,7 +78,8 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const safePdfHref = useMemo(() => getSafePdfHref(exam.pdfUrl), [exam.pdfUrl]);
   const canShowScore = exam.showScoreToStudent !== false;
-  const [hasStarted, setHasStarted] = useState<boolean>(() => !getSafePdfHref(exam.pdfUrl));
+  const [hasStarted, setHasStarted] = useState<boolean>(() => questions.length === 0);
+  const [showPdfPrintModal, setShowPdfPrintModal] = useState(false);
   const [quickJumpInput, setQuickJumpInput] = useState('');
   const [quickGridOpen, setQuickGridOpen] = useState(false);
 
@@ -802,6 +805,17 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            {questions.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowPdfPrintModal(true)}
+                className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                title="Tổng hợp các câu hỏi thành file PDF A4 để in hoặc tải về"
+              >
+                <Printer className="w-3.5 h-3.5 text-blue-700" />
+                <span>Xuất / In PDF đề</span>
+              </button>
+            )}
             {safePdfHref && (
               <a
                 href={safePdfHref}
@@ -809,10 +823,10 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                 target="_blank"
                 rel="noopener noreferrer"
                 className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-800 hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0"
-                title="Tải đề PDF đính kèm"
+                title="Tải file PDF giáo viên đính kèm thêm"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>Tải PDF</span>
+                <span>PDF đính kèm</span>
               </a>
             )}
             {!submittedResult ? (
@@ -874,60 +888,84 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
 
       {/* Main Content */}
       <div className="max-w-[1320px] w-full mx-auto px-4 sm:px-6 py-6 flex-1">
-        {/* Pre-Exam Screen with PDF Download Before Starting */}
-        {!hasStarted && safePdfHref ? (
+        {/* Pre-Exam Screen with Auto-Synthesized PDF & Print Option Before Starting */}
+        {!hasStarted ? (
           <section className="max-w-2xl mx-auto bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6 my-4">
             <div className="space-y-2">
               <div className="text-xs font-semibold text-blue-700">
-                Chuẩn bị làm bài · {exam.subject}
+                Chuẩn bị vào phòng thi · {exam.subject}
               </div>
               <h2 className="text-2xl font-display font-bold text-slate-900">
                 {exam.title}
               </h2>
               <p className="text-sm text-slate-600 leading-relaxed">
-                Thời gian làm bài: <strong className="text-slate-900">{exam.durationMinutes} phút</strong> · Tổng số: <strong className="text-slate-900">{questions.length} câu hỏi</strong>.
-                Đồng hồ sẽ bắt đầu đếm ngược khi bạn bấm &quot;Bắt đầu làm bài&quot;.
+                Thời gian làm bài: <strong className="text-slate-900">{exam.durationMinutes} phút</strong> · Tổng số:{' '}
+                <strong className="text-slate-900">{questions.length} câu hỏi</strong>{' '}
+                <span className="text-slate-500">
+                  (Phần I: {part1Questions.length} · Phần II: {part2Questions.length} · Phần III: {part3Questions.length})
+                </span>
+                . Đồng hồ sẽ bắt đầu đếm ngược khi bạn bấm &quot;Bắt đầu làm bài ngay&quot;.
               </p>
             </div>
 
+            {/* Auto-synthesized printable PDF from exam questions */}
             <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-5 space-y-3">
               <div className="flex items-start gap-3">
                 <div className="w-10 h-10 rounded-lg bg-blue-700 text-white flex items-center justify-center shrink-0">
-                  <FileText className="w-5 h-5" />
+                  <Printer className="w-5 h-5" />
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-semibold text-blue-900">
-                    Tài liệu / Đề gốc PDF đính kèm
+                    Tổng hợp đề thi thành file PDF A4 để in ({questions.length} câu)
                   </div>
-                  <div className="text-sm font-medium text-slate-800 truncate mt-0.5">
-                    {exam.pdfFileName || 'de-thi.pdf'}
-                  </div>
-                  <p className="text-xs text-slate-600 mt-1">
-                    Bạn có thể tải file PDF về máy hoặc mở xem trước khi bắt đầu làm bài.
+                  <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                    Hệ thống tự động tổng hợp toàn bộ câu hỏi của đề thi này thành bản in chuẩn khổ A4 (kèm công thức Toán và hình vẽ, không kèm đáp án) để bạn tải về hoặc in ra làm nháp trước khi làm bài.
                   </p>
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                <a
-                  href={safePdfHref}
-                  download={exam.pdfFileName || 'de-thi.pdf'}
+                <button
+                  type="button"
+                  onClick={() => setShowPdfPrintModal(true)}
                   className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white border border-blue-300 text-xs sm:text-sm font-semibold text-blue-800 hover:bg-blue-100 transition-colors"
                 >
                   <Download className="w-4 h-4" />
-                  Tải xuống PDF
-                </a>
-                <a
-                  href={safePdfHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
-                >
-                  <ExternalLink className="w-4 h-4" />
-                  Mở xem tab mới
-                </a>
+                  Xem, Tải PDF hoặc In đề ({questions.length} câu)
+                </button>
               </div>
             </div>
+
+            {/* Optional teacher-attached external PDF */}
+            {safePdfHref && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2.5">
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
+                  <FileText className="w-4 h-4 text-slate-600 shrink-0" />
+                  <span className="truncate">
+                    Tài liệu PDF đính kèm thêm: {exam.pdfFileName || 'de-thi.pdf'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={safePdfHref}
+                    download={exam.pdfFileName || 'de-thi.pdf'}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-100 transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Tải file đính kèm
+                  </a>
+                  <a
+                    href={safePdfHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    Mở tab mới
+                  </a>
+                </div>
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
               <button
@@ -1489,6 +1527,21 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Auto-Synthesized Printable PDF Modal */}
+      {showPdfPrintModal && questions.length > 0 && (
+        <ExamPdfPrintModal
+          examTitle={exam.title}
+          subject={exam.subject}
+          grade={exam.grade}
+          sourceCode={exam.sourceCode}
+          durationMinutes={exam.durationMinutes}
+          questions={questions}
+          allowIncludeAnswers={Boolean(submittedResult && canShowScore)}
+          initialIncludeAnswers={false}
+          onClose={() => setShowPdfPrintModal(false)}
+        />
       )}
     </div>
   );

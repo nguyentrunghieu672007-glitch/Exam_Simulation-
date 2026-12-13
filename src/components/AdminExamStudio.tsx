@@ -14,6 +14,7 @@ import {
   Layers,
   Play,
   Plus,
+  Printer,
   Save,
   Sparkles,
   Trash2,
@@ -47,6 +48,7 @@ import {
   smartParseRawTextLocal,
   type ParsedAnswerKeyEntry,
 } from '../utils/examParser';
+import { ExamPdfPrintModal } from './ExamPdfPrintModal';
 import { FigureCropModal } from './FigureCropModal';
 import { MathText } from './MathText';
 
@@ -200,6 +202,10 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [cropTargetQuestionId, setCropTargetQuestionId] = useState<string | null>(null);
+  const [pdfModalConfig, setPdfModalConfig] = useState<{
+    open: boolean;
+    includeAnswers: boolean;
+  }>({ open: false, includeAnswers: false });
 
   // Answer Key Importer State
   const [answerKeyText, setAnswerKeyText] = useState('');
@@ -1243,14 +1249,25 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
               Nạp mẫu LaTeX (.tex)
             </button>
             {questions.length > 0 && (
-              <button
-                type="button"
-                onClick={handlePreviewExam}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
-              >
-                <Play className="w-3.5 h-3.5 text-blue-700" />
-                Thi thử ngay
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setPdfModalConfig({ open: true, includeAnswers: false })}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap shrink-0"
+                  title="Tổng hợp toàn bộ câu hỏi hiện tại thành file PDF A4 để học sinh hoặc giảng viên in ra"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  Xuất / In PDF đề
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePreviewExam}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                >
+                  <Play className="w-3.5 h-3.5 text-blue-700" />
+                  Thi thử ngay
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -1782,19 +1799,39 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
               </button>
             )}
             {questions.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  const allOpen = questions.every((q) => expandedExplanationIds.includes(q.id));
-                  setExpandedExplanationIds(allOpen ? [] : questions.map((q) => q.id));
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-700 hover:bg-blue-100 whitespace-nowrap shrink-0"
-              >
-                <BookOpen className="w-3.5 h-3.5" />
-                {questions.every((q) => expandedExplanationIds.includes(q.id))
-                  ? 'Thu gọn ô lời giải'
-                  : `Gắn lời giải LaTeX (${questions.filter((q) => Boolean(q.explanation?.trim())).length}/${questions.length})`}
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setPdfModalConfig({ open: true, includeAnswers: false })}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap shrink-0"
+                  title="Tổng hợp file PDF đề thi (chỉ đề bài) cho học sinh in"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  PDF Học sinh
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPdfModalConfig({ open: true, includeAnswers: true })}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap shrink-0"
+                  title="Tổng hợp file PDF đề thi kèm đáp án & lời giải chi tiết cho giảng viên"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  PDF Giảng viên (kèm đáp án)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const allOpen = questions.every((q) => expandedExplanationIds.includes(q.id));
+                    setExpandedExplanationIds(allOpen ? [] : questions.map((q) => q.id));
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-700 hover:bg-blue-100 whitespace-nowrap shrink-0"
+                >
+                  <BookOpen className="w-3.5 h-3.5" />
+                  {questions.every((q) => expandedExplanationIds.includes(q.id))
+                    ? 'Thu gọn ô lời giải'
+                    : `Gắn lời giải LaTeX (${questions.filter((q) => Boolean(q.explanation?.trim())).length}/${questions.length})`}
+                </button>
+              </>
             )}
             {questions.length > 0 && (
               <button
@@ -2318,6 +2355,16 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
               : 'Lưu đề thi vào kho đề cá nhân của bạn để luyện thi bất kỳ lúc nào.'}
           </div>
           <div className="flex flex-wrap items-center gap-3">
+            {questions.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setPdfModalConfig({ open: true, includeAnswers: false })}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm font-semibold text-slate-800 hover:bg-slate-50 transition-colors"
+              >
+                <Printer className="w-4 h-4 text-blue-700" />
+                Tổng hợp &amp; In PDF đề
+              </button>
+            )}
             {adminFlag && (
               <>
                 <select
@@ -2420,6 +2467,20 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
           />
         );
       })()}
+
+      {pdfModalConfig.open && questions.length > 0 && (
+        <ExamPdfPrintModal
+          examTitle={examTitle.trim() || 'Đề thi thử THPT Quốc Gia'}
+          subject={subject}
+          grade={grade}
+          sourceCode={sourceCode}
+          durationMinutes={Number(durationMinutes) || 90}
+          questions={reindexQuestions(questions)}
+          allowIncludeAnswers={true}
+          initialIncludeAnswers={pdfModalConfig.includeAnswers}
+          onClose={() => setPdfModalConfig((prev) => ({ ...prev, open: false }))}
+        />
+      )}
     </div>
   );
 };
