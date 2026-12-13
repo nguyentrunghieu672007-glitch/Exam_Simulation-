@@ -4,8 +4,11 @@ import {
   ArrowLeft,
   ArrowRight,
   Bookmark,
+  BookOpen,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Eye,
   FileCheck2,
@@ -61,6 +64,8 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
   const [showSubmitConfirm, setShowSubmitConfirm] = useState(false);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [quickJumpInput, setQuickJumpInput] = useState('');
+  const [quickGridOpen, setQuickGridOpen] = useState(false);
 
   const totalSeconds = exam.durationMinutes * 60;
 
@@ -93,6 +98,32 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [secondsLeft]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (submittedResult || viewMode !== 'single') return;
+      if (showSubmitConfirm || showExitConfirm || zoomedImageUrl || mobileNavOpen) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setActiveIndex((i) => Math.max(0, i - 1));
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        setActiveIndex((i) => Math.min(questions.length - 1, i + 1));
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    submittedResult,
+    viewMode,
+    showSubmitConfirm,
+    showExitConfirm,
+    zoomedImageUrl,
+    mobileNavOpen,
+    questions.length,
+  ]);
 
   const isQuestionAnswered = (q: ExamQuestion): boolean => {
     const a = answers[q.id];
@@ -191,9 +222,25 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
     if (idx === -1) return;
     setActiveIndex(idx);
     setMobileNavOpen(false);
-    if (viewMode === 'all') {
-      const el = document.getElementById(`exam-question-${qId}`);
-      el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setQuickGridOpen(false);
+    if (viewMode === 'all' || submittedResult) {
+      window.setTimeout(() => {
+        const el = document.getElementById(`exam-question-${qId}`);
+        el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 30);
+    }
+  };
+
+  const handleQuickJumpNumberSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const num = Number.parseInt(quickJumpInput.trim(), 10);
+    if (!Number.isFinite(num) || questions.length === 0) return;
+    const byOrder = questions.find((q) => q.order === num);
+    const target =
+      byOrder || questions[Math.min(questions.length - 1, Math.max(0, num - 1))];
+    if (target) {
+      jumpToQuestion(target.id);
+      setQuickJumpInput('');
     }
   };
 
@@ -629,6 +676,18 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                 +{gradeInfo.earnedPoints}/{gradeInfo.maxPoints} điểm
               </span>
             </div>
+
+            {q.explanation && q.explanation.trim() && (
+              <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50/40 px-4 py-3.5 space-y-1.5">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-blue-800">
+                  <BookOpen className="w-3.5 h-3.5" />
+                  <span>Lời giải chi tiết</span>
+                </div>
+                <div className="text-sm leading-relaxed text-slate-800">
+                  <MathText text={q.explanation} />
+                </div>
+              </div>
+            )}
           </div>
         )}
       </article>
@@ -863,7 +922,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
           {/* Left / Main Question Viewport */}
           <div className="lg:col-span-8 space-y-5">
             {!submittedResult && (
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
                   <button
                     type="button"
@@ -895,6 +954,160 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                   <span className="text-xs font-medium text-slate-500 tabular-nums">
                     Câu {activeIndex + 1} / {questions.length}
                   </span>
+                )}
+              </div>
+            )}
+
+            {/* Compact Quick-Jump Mini Bar (Ô chuyển câu nhanh) */}
+            {questions.length > 1 && (
+              <div className="sticky top-[68px] z-20 bg-white/95 backdrop-blur border border-slate-200 rounded-xl px-3 py-2.5 shadow-sm space-y-2">
+                <div className="flex items-center gap-2">
+                  <form
+                    onSubmit={handleQuickJumpNumberSubmit}
+                    className="flex items-center gap-1 shrink-0"
+                  >
+                    <input
+                      type="number"
+                      min={1}
+                      max={questions.length}
+                      value={quickJumpInput}
+                      onChange={(e) => setQuickJumpInput(e.target.value)}
+                      placeholder="Câu #"
+                      aria-label="Nhập số thứ tự câu cần chuyển tới"
+                      className="w-16 px-2 py-1 rounded-md border border-slate-300 bg-slate-50 text-xs font-mono-code font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:bg-white"
+                    />
+                    <button
+                      type="submit"
+                      className="px-2 py-1 rounded-md bg-slate-900 text-white text-xs font-semibold hover:bg-blue-700 transition-colors"
+                    >
+                      Đi
+                    </button>
+                  </form>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      disabled={activeIndex === 0}
+                      onClick={() => {
+                        const nextIdx = Math.max(0, activeIndex - 1);
+                        jumpToQuestion(questions[nextIdx].id);
+                      }}
+                      className="p-1 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-35"
+                      title="Câu trước (Phím ←)"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={activeIndex >= questions.length - 1}
+                      onClick={() => {
+                        const nextIdx = Math.min(questions.length - 1, activeIndex + 1);
+                        jumpToQuestion(questions[nextIdx].id);
+                      }}
+                      className="p-1 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-35"
+                      title="Câu sau (Phím →)"
+                    >
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {/* Horizontal compact 1-click number strip */}
+                  <div className="flex-1 flex items-center gap-1 overflow-x-auto py-0.5">
+                    {questions.map((q, idx) => {
+                      const isCurrent = activeIndex === idx;
+                      const answered = isQuestionAnswered(q);
+                      const partial = isQuestionPartial(q);
+                      const flagged = flaggedIds.includes(q.id);
+                      const gradeInfo = submittedResult?.perQuestion[q.id];
+
+                      let chipStyle =
+                        'border-slate-200 bg-white text-slate-700 hover:border-slate-400';
+                      if (submittedResult && gradeInfo) {
+                        chipStyle = gradeInfo.isCorrect
+                          ? 'border-emerald-600 bg-emerald-600 text-white'
+                          : gradeInfo.earnedPoints > 0
+                            ? 'border-amber-500 bg-amber-500 text-white'
+                            : 'border-red-600 bg-red-600 text-white';
+                      } else if (answered) {
+                        chipStyle = 'border-blue-700 bg-blue-700 text-white';
+                      } else if (partial) {
+                        chipStyle = 'border-blue-400 bg-blue-50 text-blue-800';
+                      }
+
+                      return (
+                        <button
+                          key={q.id}
+                          type="button"
+                          onClick={() => jumpToQuestion(q.id)}
+                          className={`relative min-w-[28px] h-7 px-1.5 rounded-md border text-[11px] font-mono-code font-semibold shrink-0 transition-all ${chipStyle} ${
+                            isCurrent ? 'ring-2 ring-blue-600 ring-offset-1' : ''
+                          }`}
+                          title={`Chuyển nhanh tới Câu ${q.order}`}
+                        >
+                          {q.order}
+                          {flagged && !submittedResult && (
+                            <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-amber-500 border border-white" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setQuickGridOpen((v) => !v)}
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-xs font-medium shrink-0 transition-colors ${
+                      quickGridOpen
+                        ? 'border-blue-600 bg-blue-50 text-blue-700'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
+                    title="Mở/thu gọn ô lưới chuyển nhanh"
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">{quickGridOpen ? 'Thu gọn' : 'Mở ô'}</span>
+                  </button>
+                </div>
+
+                {quickGridOpen && (
+                  <div className="pt-2 border-t border-slate-100 grid grid-cols-6 sm:grid-cols-10 gap-1.5 max-h-44 overflow-y-auto">
+                    {questions.map((q, idx) => {
+                      const isCurrent = activeIndex === idx;
+                      const answered = isQuestionAnswered(q);
+                      const partial = isQuestionPartial(q);
+                      const flagged = flaggedIds.includes(q.id);
+                      const gradeInfo = submittedResult?.perQuestion[q.id];
+
+                      let chipStyle =
+                        'border-slate-200 bg-white text-slate-700 hover:border-slate-400';
+                      if (submittedResult && gradeInfo) {
+                        chipStyle = gradeInfo.isCorrect
+                          ? 'border-emerald-600 bg-emerald-600 text-white'
+                          : gradeInfo.earnedPoints > 0
+                            ? 'border-amber-500 bg-amber-500 text-white'
+                            : 'border-red-600 bg-red-600 text-white';
+                      } else if (answered) {
+                        chipStyle = 'border-blue-700 bg-blue-700 text-white';
+                      } else if (partial) {
+                        chipStyle = 'border-blue-400 bg-blue-50 text-blue-800';
+                      }
+
+                      return (
+                        <button
+                          key={q.id}
+                          type="button"
+                          onClick={() => jumpToQuestion(q.id)}
+                          className={`relative h-8 rounded-md border text-xs font-mono-code font-semibold transition-all ${chipStyle} ${
+                            isCurrent ? 'ring-2 ring-blue-600 ring-offset-1' : ''
+                          }`}
+                        >
+                          {q.order}
+                          {flagged && !submittedResult && (
+                            <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-amber-500 border border-white" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
             )}

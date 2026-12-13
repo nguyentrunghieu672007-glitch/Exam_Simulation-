@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Send,
   Trash2,
+  TrendingUp,
   User as UserIcon,
   UserCheck,
   UserPlus,
@@ -21,6 +22,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { formatFirestoreUiError } from '../firebase';
+import { ScoreProgressChart } from './ScoreProgressChart';
 import {
   addStudentInvitesByEmails,
   approveJoinRequests,
@@ -95,6 +97,7 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
   const [assignDueLabel, setAssignDueLabel] = useState('');
   const [assigningExam, setAssigningExam] = useState(false);
   const [scoreFilterAssignmentId, setScoreFilterAssignmentId] = useState<string>('all');
+  const [selectedProgressStudentUid, setSelectedProgressStudentUid] = useState<string>('');
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
   // Student state
@@ -231,20 +234,38 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
     return rosterSubmissions.filter((s) => s.assignmentId === scoreFilterAssignmentId);
   }, [rosterSubmissions, scoreFilterAssignmentId]);
 
-  const handleCopyCode = async (code: string) => {
-    try {
-      await navigator.clipboard.writeText(code);
-      setCopiedCode(code);
-      window.setTimeout(() => setCopiedCode(null), 2000);
-    } catch {
-      onNotify(`Mã lớp học: ${code}`);
+  const progressStudentOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    rosterMembers.forEach((m) => map.set(m.studentUid, m.studentName));
+    rosterSubmissions.forEach((s) => {
+      if (!map.has(s.studentUid)) map.set(s.studentUid, s.studentName);
+    });
+    return Array.from(map.entries()).map(([uid, name]) => ({ uid, name }));
+  }, [rosterMembers, rosterSubmissions]);
+
+  useEffect(() => {
+    if (progressStudentOptions.length === 0) {
+      setSelectedProgressStudentUid('');
+      return;
     }
-  };
+    setSelectedProgressStudentUid((prev) => {
+      if (prev && progressStudentOptions.some((o) => o.uid === prev)) return prev;
+      const withSubmission = rosterSubmissions[0]?.studentUid;
+      return withSubmission || progressStudentOptions[0].uid;
+    });
+  }, [progressStudentOptions, rosterSubmissions]);
 
   const formatDuration = (sec: number) => {
     const m = Math.floor(sec / 60);
     const s = sec % 60;
     return `${m}p ${String(s).padStart(2, '0')}s`;
+  };
+
+  const toTimestampMs = (val: ClassSubmission['createdAt']): number => {
+    if (!val) return 0;
+    if (val instanceof Date) return val.getTime();
+    if (typeof val === 'object' && 'seconds' in val) return val.seconds * 1000;
+    return 0;
   };
 
   const formatDate = (val: ClassSubmission['createdAt']) => {
@@ -254,6 +275,34 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
       return new Date(val.seconds * 1000).toLocaleDateString('vi-VN');
     }
     return 'Vừa xong';
+  };
+
+  const selectedStudentProgressPoints = useMemo(() => {
+    if (!selectedProgressStudentUid) return [];
+    return rosterSubmissions
+      .filter((s) => s.studentUid === selectedProgressStudentUid)
+      .slice()
+      .sort((a, b) => toTimestampMs(a.createdAt) - toTimestampMs(b.createdAt))
+      .map((s) => ({
+        id: s.id,
+        label: s.examTitle,
+        score: s.score,
+        maxScore: s.maxScore || 10,
+        part1Score: s.part1Score,
+        part2Score: s.part2Score,
+        part3Score: s.part3Score,
+        dateLabel: formatDate(s.createdAt),
+      }));
+  }, [rosterSubmissions, selectedProgressStudentUid]);
+
+  const handleCopyCode = async (code: string) => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedCode(code);
+      window.setTimeout(() => setCopiedCode(null), 2000);
+    } catch {
+      onNotify(`Mã lớp học: ${code}`);
+    }
   };
 
   if (!user) {
@@ -574,6 +623,26 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                       </div>
                     )}
                   </div>
+
+                  {studentSubmissions.length > 0 && (
+                    <ScoreProgressChart
+                      title="Biểu đồ tiến độ điểm của bạn trong lớp"
+                      subtitle="Theo dõi điểm các đề đã nộp trong lớp này (quy đổi về thang 10)."
+                      points={studentSubmissions
+                        .slice()
+                        .sort((a, b) => toTimestampMs(a.createdAt) - toTimestampMs(b.createdAt))
+                        .map((s) => ({
+                          id: s.id,
+                          label: s.examTitle,
+                          score: s.score,
+                          maxScore: s.maxScore || 10,
+                          part1Score: s.part1Score,
+                          part2Score: s.part2Score,
+                          part3Score: s.part3Score,
+                          dateLabel: formatDate(s.createdAt),
+                        }))}
+                    />
+                  )}
                 </div>
               )}
             </div>
@@ -919,7 +988,7 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                       },
                       {
                         id: 'scores',
-                        label: `Bảng điểm (${rosterSubmissions.length})`,
+                        label: `Bảng điểm & Tiến độ (${rosterSubmissions.length})`,
                       },
                     ] as const
                   ).map((tab) => (
@@ -1231,18 +1300,32 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                                       </span>
                                     </div>
                                   </div>
-                                  <button
-                                    type="button"
-                                    onClick={async () => {
-                                      await removeClassMember(selectedClassroom, m.studentUid);
-                                      await loadTeacherRoster(selectedClassroom.id);
-                                      onNotify(`Đã xóa ${m.studentName} khỏi lớp.`);
-                                    }}
-                                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50"
-                                    title="Xóa khỏi lớp"
-                                  >
-                                    <Trash2 className="w-4 h-4" />
-                                  </button>
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSelectedProgressStudentUid(m.studentUid);
+                                        setTeacherSubTab('scores');
+                                      }}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 text-xs font-medium text-blue-700 hover:bg-blue-50"
+                                      title="Xem biểu đồ tiến độ điểm của học sinh này"
+                                    >
+                                      <TrendingUp className="w-3.5 h-3.5" />
+                                      Tiến độ
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        await removeClassMember(selectedClassroom, m.studentUid);
+                                        await loadTeacherRoster(selectedClassroom.id);
+                                        onNotify(`Đã xóa ${m.studentName} khỏi lớp.`);
+                                      }}
+                                      className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50"
+                                      title="Xóa khỏi lớp"
+                                    >
+                                      <Trash2 className="w-4 h-4" />
+                                    </button>
+                                  </div>
                                 </div>
                               ))}
                             </div>
@@ -1251,84 +1334,140 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                       </div>
                     )}
 
-                    {/* SUB-TAB 3: CLASS SCOREBOARD */}
+                    {/* SUB-TAB 3: CLASS SCOREBOARD & PER-STUDENT PROGRESS */}
                     {teacherSubTab === 'scores' && (
-                      <div className="space-y-4">
-                        <div className="flex flex-wrap items-center justify-between gap-3">
-                          <h4 className="text-sm font-display font-bold text-slate-900">
-                            Bảng điểm nộp bài (Thang THPT 2025)
-                          </h4>
-                          <select
-                            value={scoreFilterAssignmentId}
-                            onChange={(e) => setScoreFilterAssignmentId(e.target.value)}
-                            className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-700"
-                          >
-                            <option value="all">Tất cả đề đã giao</option>
-                            {rosterAssignments.map((asg) => (
-                              <option key={asg.id} value={asg.id}>
-                                {asg.title}
-                              </option>
-                            ))}
-                          </select>
+                      <div className="space-y-6">
+                        {/* Per-Student Progress Report Chart */}
+                        <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-4">
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                              <h4 className="text-sm font-display font-bold text-slate-900">
+                                Báo cáo tiến độ điểm theo từng học sinh
+                              </h4>
+                              <p className="text-xs text-slate-500">
+                                Chọn học sinh để xem đồ thị điểm số qua từng lần nộp bài và đánh giá mức độ tiến bộ.
+                              </p>
+                            </div>
+                            {progressStudentOptions.length > 0 && (
+                              <select
+                                value={selectedProgressStudentUid}
+                                onChange={(e) => setSelectedProgressStudentUid(e.target.value)}
+                                className="px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm font-medium text-slate-800"
+                              >
+                                {progressStudentOptions.map((opt) => (
+                                  <option key={opt.uid} value={opt.uid}>
+                                    {opt.name}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                          </div>
+
+                          {progressStudentOptions.length === 0 ? (
+                            <div className="py-6 text-center text-xs text-slate-500">
+                              Chưa có học sinh nào trong lớp để thống kê tiến độ.
+                            </div>
+                          ) : (
+                            <ScoreProgressChart
+                              title={`Tiến độ làm bài: ${
+                                progressStudentOptions.find(
+                                  (o) => o.uid === selectedProgressStudentUid,
+                                )?.name || 'Học sinh'
+                              }`}
+                              subtitle="Điểm từng bài được quy đổi về thang 10 để so sánh xu hướng tiến bộ."
+                              points={selectedStudentProgressPoints}
+                            />
+                          )}
                         </div>
 
-                        {filteredSubmissions.length === 0 ? (
-                          <div className="py-10 text-center text-sm text-slate-500 border border-dashed border-slate-200 rounded-lg">
-                            Chưa có học sinh nào nộp bài trong lớp này.
+                        <div className="space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <h4 className="text-sm font-display font-bold text-slate-900">
+                              Bảng điểm nộp bài (Thang THPT 2025)
+                            </h4>
+                            <select
+                              value={scoreFilterAssignmentId}
+                              onChange={(e) => setScoreFilterAssignmentId(e.target.value)}
+                              className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-700"
+                            >
+                              <option value="all">Tất cả đề đã giao</option>
+                              {rosterAssignments.map((asg) => (
+                                <option key={asg.id} value={asg.id}>
+                                  {asg.title}
+                                </option>
+                              ))}
+                            </select>
                           </div>
-                        ) : (
-                          <div className="border border-slate-200 rounded-xl overflow-hidden">
-                            <div className="overflow-x-auto">
-                              <table className="w-full text-left border-collapse">
-                                <thead>
-                                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                                    <th className="py-3 px-3.5">Học sinh</th>
-                                    <th className="py-3 px-3.5">Đề thi</th>
-                                    <th className="py-3 px-3.5 text-right">Tổng điểm</th>
-                                    <th className="py-3 px-3.5 text-right">P.I</th>
-                                    <th className="py-3 px-3.5 text-right">P.II</th>
-                                    <th className="py-3 px-3.5 text-right">P.III</th>
-                                    <th className="py-3 px-3.5 text-right">Thời gian</th>
-                                    <th className="py-3 px-3.5 text-right">Ngày</th>
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-100 text-xs sm:text-sm">
-                                  {filteredSubmissions.map((s) => (
-                                    <tr key={s.id} className="hover:bg-slate-50/70">
-                                      <td className="py-3 px-3.5 font-medium text-slate-900">
-                                        {s.studentName}
-                                      </td>
-                                      <td className="py-3 px-3.5 text-slate-600 max-w-[190px] truncate">
-                                        {s.examTitle}
-                                      </td>
-                                      <td className="py-3 px-3.5 text-right font-mono-code font-bold text-blue-700 tabular-nums">
-                                        {s.score}/{s.maxScore}
-                                      </td>
-                                      <td className="py-3 px-3.5 text-right font-mono-code text-slate-700 tabular-nums">
-                                        {s.part1Score}
-                                      </td>
-                                      <td className="py-3 px-3.5 text-right font-mono-code text-slate-700 tabular-nums">
-                                        {s.part2Score}
-                                      </td>
-                                      <td className="py-3 px-3.5 text-right font-mono-code text-slate-700 tabular-nums">
-                                        {s.part3Score}
-                                      </td>
-                                      <td className="py-3 px-3.5 text-right font-mono-code text-slate-600 tabular-nums">
-                                        <span className="inline-flex items-center gap-1">
-                                          <Clock className="w-3 h-3 text-slate-400" />
-                                          {formatDuration(s.durationSeconds)}
-                                        </span>
-                                      </td>
-                                      <td className="py-3 px-3.5 text-right text-slate-500 tabular-nums">
-                                        {formatDate(s.createdAt)}
-                                      </td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
+
+                          {filteredSubmissions.length === 0 ? (
+                            <div className="py-10 text-center text-sm text-slate-500 border border-dashed border-slate-200 rounded-lg">
+                              Chưa có học sinh nào nộp bài trong lớp này.
                             </div>
-                          </div>
-                        )}
+                          ) : (
+                            <div className="border border-slate-200 rounded-xl overflow-hidden">
+                              <div className="overflow-x-auto">
+                                <table className="w-full text-left border-collapse">
+                                  <thead>
+                                    <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                                      <th className="py-3 px-3.5">Học sinh</th>
+                                      <th className="py-3 px-3.5">Đề thi</th>
+                                      <th className="py-3 px-3.5 text-right">Tổng điểm</th>
+                                      <th className="py-3 px-3.5 text-right">P.I</th>
+                                      <th className="py-3 px-3.5 text-right">P.II</th>
+                                      <th className="py-3 px-3.5 text-right">P.III</th>
+                                      <th className="py-3 px-3.5 text-right">Thời gian</th>
+                                      <th className="py-3 px-3.5 text-right">Ngày</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100 text-xs sm:text-sm">
+                                    {filteredSubmissions.map((s) => (
+                                      <tr key={s.id} className="hover:bg-slate-50/70">
+                                        <td className="py-3 px-3.5 font-medium text-slate-900">
+                                          <button
+                                            type="button"
+                                            onClick={() => setSelectedProgressStudentUid(s.studentUid)}
+                                            className={`text-left hover:text-blue-700 hover:underline ${
+                                              selectedProgressStudentUid === s.studentUid
+                                                ? 'text-blue-700 font-semibold'
+                                                : ''
+                                            }`}
+                                            title="Bấm để xem đồ thị tiến độ của học sinh này"
+                                          >
+                                            {s.studentName}
+                                          </button>
+                                        </td>
+                                        <td className="py-3 px-3.5 text-slate-600 max-w-[190px] truncate">
+                                          {s.examTitle}
+                                        </td>
+                                        <td className="py-3 px-3.5 text-right font-mono-code font-bold text-blue-700 tabular-nums">
+                                          {s.score}/{s.maxScore}
+                                        </td>
+                                        <td className="py-3 px-3.5 text-right font-mono-code text-slate-700 tabular-nums">
+                                          {s.part1Score}
+                                        </td>
+                                        <td className="py-3 px-3.5 text-right font-mono-code text-slate-700 tabular-nums">
+                                          {s.part2Score}
+                                        </td>
+                                        <td className="py-3 px-3.5 text-right font-mono-code text-slate-700 tabular-nums">
+                                          {s.part3Score}
+                                        </td>
+                                        <td className="py-3 px-3.5 text-right font-mono-code text-slate-600 tabular-nums">
+                                          <span className="inline-flex items-center gap-1">
+                                            <Clock className="w-3 h-3 text-slate-400" />
+                                            {formatDuration(s.durationSeconds)}
+                                          </span>
+                                        </td>
+                                        <td className="py-3 px-3.5 text-right text-slate-500 tabular-nums">
+                                          {formatDate(s.createdAt)}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </div>
+                          )}
+                        </div>
                       </div>
                     )}
                   </>

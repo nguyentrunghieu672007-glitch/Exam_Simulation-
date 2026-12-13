@@ -7,6 +7,7 @@ import {
   FilePlus2,
   LogIn,
   LogOut,
+  Pencil,
   Play,
   Search,
   Trash2,
@@ -60,6 +61,10 @@ function MainApp() {
   const [searchQuery, setSearchQuery] = useState('');
 
   const [activeExamSession, setActiveExamSession] = useState<{
+    exam: Exam;
+    questions: ExamQuestion[];
+  } | null>(null);
+  const [editingExam, setEditingExam] = useState<{
     exam: Exam;
     questions: ExamQuestion[];
   } | null>(null);
@@ -153,6 +158,19 @@ function MainApp() {
       setActiveExamSession({ exam, questions });
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Không thể tải đề thi.');
+    } finally {
+      setLoadingExamId(null);
+    }
+  };
+
+  const handleEditExam = async (exam: Exam) => {
+    setLoadingExamId(exam.id);
+    try {
+      const questions = await fetchExamQuestions(exam, user?.uid);
+      setEditingExam({ exam, questions });
+      setActiveTab('admin');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể mở đề thi để chỉnh sửa.');
     } finally {
       setLoadingExamId(null);
     }
@@ -603,14 +621,27 @@ function MainApp() {
                             </div>
 
                             {canDelete && (
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteExam(exam)}
-                                className="p-1 text-slate-400 hover:text-red-600 rounded"
-                                title="Xóa đề thi"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              <div className="flex items-center gap-1 shrink-0">
+                                {adminFlag && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleEditExam(exam)}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium text-blue-700 hover:bg-blue-50"
+                                    title="Chỉnh sửa & gắn lời giải LaTeX"
+                                  >
+                                    <Pencil className="w-3 h-3" />
+                                    Sửa / Lời giải
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteExam(exam)}
+                                  className="p-1 text-slate-400 hover:text-red-600 rounded"
+                                  title="Xóa đề thi"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
                             )}
                           </div>
 
@@ -698,14 +729,20 @@ function MainApp() {
         {activeTab === 'admin' && adminFlag && (
           <AdminExamStudio
             user={user}
+            editingExam={editingExam}
+            onClearEditingExam={() => setEditingExam(null)}
             onRequestSignIn={handleSignIn}
             onExamSaved={async (_examId, isPersonal) => {
+              const wasEditing = Boolean(editingExam);
+              setEditingExam(null);
               if (user) await loadUserWorkspaceData(user);
               setActiveTab('library');
               showToast(
-                isPersonal
-                  ? 'Đã lưu đề thi vào Kho đề cá nhân của bạn!'
-                  : 'Đã xuất bản đề thi lên Kho đề chung!',
+                wasEditing
+                  ? 'Đã cập nhật đề thi và lời giải LaTeX!'
+                  : isPersonal
+                    ? 'Đã lưu đề thi vào Kho đề cá nhân của bạn!'
+                    : 'Đã xuất bản đề thi lên Kho đề chung!',
               );
             }}
             onPreviewInExamRoom={(exam, questions) =>

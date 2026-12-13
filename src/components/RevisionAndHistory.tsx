@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { ExamAttemptRecord, WrongQuestionRecord } from '../types/exam';
 import { MathText } from './MathText';
+import { ScoreProgressChart } from './ScoreProgressChart';
 
 interface RevisionBankProps {
   items: WrongQuestionRecord[];
@@ -218,31 +219,44 @@ export const RevisionBankView: React.FC<RevisionBankProps> = ({
                 )}
 
                 {isRevealed && (
-                  <div className="bg-emerald-50/70 border border-emerald-200 rounded-lg px-4 py-3 text-sm text-emerald-950">
-                    {item.type === 'mcq' && (
-                      <div className="font-semibold">
-                        Đáp án chính xác:{' '}
-                        <span className="font-mono-code">
-                          {item.correctOption || 'Chưa cập nhật'}
-                        </span>
-                      </div>
-                    )}
-                    {item.type === 'true_false' && (
-                      <div className="font-semibold">
-                        Đáp án chính xác:{' '}
-                        <span className="font-mono-code">
-                          {item.statements
-                            .map((st) => `${st.id}) ${st.isTrue ? 'Đúng' : 'Sai'}`)
-                            .join(' · ')}
-                        </span>
-                      </div>
-                    )}
-                    {item.type === 'short_answer' && (
-                      <div className="font-semibold">
-                        Đáp án chính xác:{' '}
-                        <span className="font-mono-code">
-                          {item.shortAnswer || 'Chưa cập nhật'}
-                        </span>
+                  <div className="space-y-3">
+                    <div className="bg-emerald-50/70 border border-emerald-200 rounded-lg px-4 py-3 text-sm text-emerald-950">
+                      {item.type === 'mcq' && (
+                        <div className="font-semibold">
+                          Đáp án chính xác:{' '}
+                          <span className="font-mono-code">
+                            {item.correctOption || 'Chưa cập nhật'}
+                          </span>
+                        </div>
+                      )}
+                      {item.type === 'true_false' && (
+                        <div className="font-semibold">
+                          Đáp án chính xác:{' '}
+                          <span className="font-mono-code">
+                            {item.statements
+                              .map((st) => `${st.id}) ${st.isTrue ? 'Đúng' : 'Sai'}`)
+                              .join(' · ')}
+                          </span>
+                        </div>
+                      )}
+                      {item.type === 'short_answer' && (
+                        <div className="font-semibold">
+                          Đáp án chính xác:{' '}
+                          <span className="font-mono-code">
+                            {item.shortAnswer || 'Chưa cập nhật'}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    {item.explanation && item.explanation.trim() && (
+                      <div className="bg-blue-50/40 border border-blue-200 rounded-lg px-4 py-3.5 space-y-1.5">
+                        <div className="text-xs font-semibold text-blue-800">
+                          Lời giải chi tiết
+                        </div>
+                        <div className="text-sm leading-relaxed text-slate-800">
+                          <MathText text={item.explanation} />
+                        </div>
                       </div>
                     )}
                   </div>
@@ -282,6 +296,21 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ attempts }) => {
     return 'Vừa xong';
   };
 
+  const progressPoints = useMemo(() => {
+    return [...attempts]
+      .reverse()
+      .map((a) => ({
+        id: a.id,
+        label: a.examTitle,
+        score: a.score,
+        maxScore: a.maxScore || 10,
+        part1Score: a.part1Score,
+        part2Score: a.part2Score,
+        part3Score: a.part3Score,
+        dateLabel: formatDate(a.createdAt),
+      }));
+  }, [attempts]);
+
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -304,6 +333,14 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ attempts }) => {
           </div>
         </div>
       </div>
+
+      {attempts.length > 0 && (
+        <ScoreProgressChart
+          title="Biểu đồ tiến độ điểm làm bài"
+          subtitle="Điểm các lần làm đề được quy đổi về thang 10 để theo dõi xu hướng tiến bộ theo thời gian."
+          points={progressPoints}
+        />
+      )}
 
       {attempts.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-xl p-12 text-center space-y-3">

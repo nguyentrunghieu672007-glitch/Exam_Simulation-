@@ -206,55 +206,87 @@ export async function saveExamWithQuestions(params: {
       });
     }
 
-    // Write questions in batches of up to 40
-    const batch = writeBatch(db);
-    for (let i = 0; i < questions.length; i++) {
-      const q = questions[i];
-      const qId = sanitizeId(q.id || `q_${i + 1}`);
-      const qRef = saveAsPersonal
-        ? doc(db, 'users', uid, 'personalExams', targetId, 'questions', qId)
-        : doc(db, 'exams', targetId, 'questions', qId);
-
-      const payload: Record<string, unknown> = {
-        order: i + 1,
-        part: q.part,
-        type: q.type,
-        stem: (q.stem || '').slice(0, 6000),
-        options: (q.options || []).slice(0, 4).map((o) => ({
-          key: o.key,
-          text: (o.text || '').slice(0, 1500),
-        })),
-        statements: (q.statements || []).slice(0, 4).map((s) => ({
-          id: s.id,
-          text: (s.text || '').slice(0, 1500),
-          isTrue: Boolean(s.isTrue),
-        })),
-        points: Number(q.points ?? (q.part === 'II' ? 1.0 : q.part === 'III' ? 0.5 : 0.25)),
-        authorId: uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-
-      if (q.imageUrl && q.imageUrl.length <= 350000) {
-        payload.imageUrl = q.imageUrl;
-      }
-      if (q.correctOption) {
-        payload.correctOption = q.correctOption.slice(0, 4);
-      }
-      if (q.shortAnswer) {
-        payload.shortAnswer = q.shortAnswer.slice(0, 12);
-      }
-      if (q.explanation) {
-        payload.explanation = q.explanation.slice(0, 4000);
-      }
-      if (q.topic) {
-        payload.topic = q.topic.slice(0, 120);
-      }
-
-      batch.set(qRef, payload);
+    const existingCreatedAt = new Map<string, unknown>();
+    const existingIds = new Set<string>();
+    if (!isNew) {
+      const prevCol = saveAsPersonal
+        ? collection(db, 'users', uid, 'personalExams', targetId, 'questions')
+        : collection(db, 'exams', targetId, 'questions');
+      const prevSnap = await getDocs(prevCol);
+      prevSnap.forEach((d) => {
+        existingIds.add(d.id);
+        existingCreatedAt.set(d.id, d.data().createdAt);
+      });
     }
 
-    await batch.commit();
+    const nextIds = new Set<string>();
+    for (let offset = 0; offset < questions.length; offset += 40) {
+      const chunk = questions.slice(offset, offset + 40);
+      const batch = writeBatch(db);
+      for (let idx = 0; idx < chunk.length; idx++) {
+        const i = offset + idx;
+        const q = chunk[idx];
+        const qId = sanitizeId(q.id || `q_${i + 1}`);
+        nextIds.add(qId);
+        const qRef = saveAsPersonal
+          ? doc(db, 'users', uid, 'personalExams', targetId, 'questions', qId)
+          : doc(db, 'exams', targetId, 'questions', qId);
+
+        const payload: Record<string, unknown> = {
+          order: i + 1,
+          part: q.part,
+          type: q.type,
+          stem: (q.stem || '').slice(0, 6000),
+          options: (q.options || []).slice(0, 4).map((o) => ({
+            key: o.key,
+            text: (o.text || '').slice(0, 1500),
+          })),
+          statements: (q.statements || []).slice(0, 4).map((s) => ({
+            id: s.id,
+            text: (s.text || '').slice(0, 1500),
+            isTrue: Boolean(s.isTrue),
+          })),
+          points: Number(q.points ?? (q.part === 'II' ? 1.0 : q.part === 'III' ? 0.5 : 0.25)),
+          authorId: uid,
+          createdAt: existingCreatedAt.get(qId) || serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+
+        if (q.imageUrl && q.imageUrl.length <= 350000) {
+          payload.imageUrl = q.imageUrl;
+        }
+        if (q.correctOption) {
+          payload.correctOption = q.correctOption.slice(0, 4);
+        }
+        if (q.shortAnswer) {
+          payload.shortAnswer = q.shortAnswer.slice(0, 12);
+        }
+        if (q.explanation && q.explanation.trim()) {
+          payload.explanation = q.explanation.trim().slice(0, 4000);
+        }
+        if (q.topic) {
+          payload.topic = q.topic.slice(0, 120);
+        }
+
+        batch.set(qRef, payload);
+      }
+      await batch.commit();
+    }
+
+    if (!isNew) {
+      const removedIds = Array.from(existingIds).filter((id) => !nextIds.has(id));
+      for (let offset = 0; offset < removedIds.length; offset += 40) {
+        const chunk = removedIds.slice(offset, offset + 40);
+        const batch = writeBatch(db);
+        for (const remId of chunk) {
+          const remRef = saveAsPersonal
+            ? doc(db, 'users', uid, 'personalExams', targetId, 'questions', remId)
+            : doc(db, 'exams', targetId, 'questions', remId);
+          batch.delete(remRef);
+        }
+        await batch.commit();
+      }
+    }
     return targetId;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, basePath);
@@ -1041,6 +1073,7 @@ export async function assignExamToClass(params: {
         if (q.imageUrl && q.imageUrl.length <= 350000) payload.imageUrl = q.imageUrl;
         if (q.correctOption) payload.correctOption = q.correctOption.slice(0, 4);
         if (q.shortAnswer) payload.shortAnswer = q.shortAnswer.slice(0, 12);
+        if (q.explanation && q.explanation.trim()) payload.explanation = q.explanation.trim().slice(0, 4000);
         if (q.topic) payload.topic = q.topic.slice(0, 120);
         batch.set(qRef, payload);
       }

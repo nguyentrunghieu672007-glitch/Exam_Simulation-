@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  BookOpen,
   Check,
   CheckCircle2,
   ClipboardPaste,
@@ -50,10 +51,25 @@ import { MathText } from './MathText';
 
 interface AdminExamStudioProps {
   user: User | null;
+  editingExam?: { exam: Exam; questions: ExamQuestion[] } | null;
+  onClearEditingExam?: () => void;
   onRequestSignIn: () => void;
   onExamSaved: (examId: string, isPersonal: boolean) => void;
   onPreviewInExamRoom: (exam: Exam, questions: ExamQuestion[]) => void;
 }
+
+const LATEX_QUICK_SNIPPETS: Array<{ label: string; snippet: string }> = [
+  { label: '$...$', snippet: '$ $' },
+  { label: '$$...$$', snippet: '\n$$\n\n$$' },
+  { label: 'Phân số', snippet: '\\dfrac{a}{b}' },
+  { label: 'Căn', snippet: '\\sqrt{}' },
+  { label: 'Tích phân', snippet: '\\int_{a}^{b} f(x)\\,dx' },
+  { label: 'Giới hạn', snippet: '\\lim_{x \\to 0}' },
+  { label: '⇔', snippet: '\\Leftrightarrow ' },
+  { label: '⇒', snippet: '\\Rightarrow ' },
+  { label: 'Hệ PT', snippet: '\\heva{ & \\\\ & }' },
+  { label: 'ℝ', snippet: '\\mathbb{R}' },
+];
 
 const SAMPLE_MESSY_EXAM_TEXT = `SỞ GIÁO DỤC VÀ ĐÀO TẠO HÀ NỘI
 KỲ THI THỬ TỐT NGHIỆP THPT NĂM 2026
@@ -145,6 +161,8 @@ const SUBJECT_OPTIONS = [
 
 export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
   user,
+  editingExam,
+  onClearEditingExam,
   onRequestSignIn,
   onExamSaved,
   onPreviewInExamRoom,
@@ -186,6 +204,32 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
   >('smart');
   const [isParsingAnswerKey, setIsParsingAnswerKey] = useState(false);
   const [answerKeyStatus, setAnswerKeyStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!editingExam) return;
+    const { exam: ex, questions: qs } = editingExam;
+    setExamTitle(ex.title);
+    setSubject(ex.subject);
+    setGrade(ex.grade);
+    setSourceCode(ex.sourceCode || '');
+    setDescription(ex.description || '');
+    setDurationMinutes(ex.durationMinutes || 90);
+    setStatus(ex.status || 'published');
+    setQuestions(qs);
+    setExpandedExplanationIds(qs.map((q) => q.id));
+    setParseStatusMsg(
+      `Đã mở đề "${ex.title}" (${qs.length} câu). Bạn có thể gắn hoặc chỉnh sửa lời giải LaTeX cho từng câu rồi lưu cập nhật.`,
+    );
+    setErrorMsg(null);
+  }, [editingExam]);
+
+  const appendLatexSnippetToExplanation = (qId: string, snippet: string) => {
+    updateQuestion(qId, (cur) => {
+      const prev = cur.explanation || '';
+      const sep = prev && !prev.endsWith(' ') && !prev.endsWith('\n') ? ' ' : '';
+      return { ...cur, explanation: `${prev}${sep}${snippet}` };
+    });
+  };
 
   const extractClipboardImageFiles = (e: React.ClipboardEvent): File[] => {
     const files: File[] = [];
@@ -1040,6 +1084,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
       const counts = buildExamSummaryCounts(questions);
       const id = await saveExamWithQuestions({
         user,
+        examId: editingExam?.exam.id,
         examMeta: {
           title: examTitle.trim(),
           subject,
@@ -1084,6 +1129,30 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* Editing Existing Exam Banner */}
+      {editingExam && (
+        <div className="bg-blue-50 border border-blue-200 rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs sm:text-sm text-blue-900">
+            <strong>Đang chỉnh sửa &amp; gắn lời giải LaTeX:</strong> {editingExam.exam.title}
+          </div>
+          {onClearEditingExam && (
+            <button
+              type="button"
+              onClick={() => {
+                onClearEditingExam();
+                setQuestions([]);
+                setExpandedExplanationIds([]);
+                setExamTitle('Đề thi thử THPT Quốc Gia 2026 — Đề mới');
+                setParseStatusMsg(null);
+              }}
+              className="px-3 py-1.5 rounded-lg bg-white border border-blue-200 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+            >
+              Chuyển sang tạo đề mới
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Studio Header */}
       <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-100">
@@ -1564,6 +1633,21 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
             {questions.length > 0 && (
               <button
                 type="button"
+                onClick={() => {
+                  const allOpen = questions.every((q) => expandedExplanationIds.includes(q.id));
+                  setExpandedExplanationIds(allOpen ? [] : questions.map((q) => q.id));
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-700 hover:bg-blue-100 whitespace-nowrap shrink-0"
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                {questions.every((q) => expandedExplanationIds.includes(q.id))
+                  ? 'Thu gọn ô lời giải'
+                  : `Gắn lời giải LaTeX (${questions.filter((q) => Boolean(q.explanation?.trim())).length}/${questions.length})`}
+              </button>
+            )}
+            {questions.length > 0 && (
+              <button
+                type="button"
                 onClick={handleAutoFilterBroken}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
               >
@@ -1733,9 +1817,14 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                               : [...prev, q.id],
                           )
                         }
-                        className="px-2.5 py-1 rounded-md border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-xs font-medium transition-colors ${
+                          q.explanation?.trim()
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                        }`}
                       >
-                        Lời giải
+                        <BookOpen className="w-3.5 h-3.5" />
+                        {q.explanation?.trim() ? 'Đã gắn lời giải' : 'Gắn lời giải LaTeX'}
                       </button>
 
                       <button
@@ -2002,19 +2091,40 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                     </div>
                   )}
                   {showExplanation && (
-                    <div className="space-y-1.5 pt-1">
-                      <div className="text-xs font-semibold text-slate-600">
-                        Lời giải / Hướng dẫn (tùy chọn):
-                      </div>
-                      {showMathPreview ? (
-                        <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs sm:text-sm text-slate-800">
-                          {q.explanation ? (
-                            <MathText text={q.explanation} />
-                          ) : (
-                            <span className="text-slate-400 italic">Chưa có lời giải</span>
-                          )}
+                    <div className="rounded-xl border border-blue-200 bg-blue-50/30 p-3.5 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-blue-900">
+                          <BookOpen className="w-3.5 h-3.5 text-blue-700" />
+                          <span>Lời giải chi tiết bằng mã LaTeX (hiển thị sau khi học sinh nộp bài)</span>
                         </div>
-                      ) : (
+                        {q.explanation?.trim() && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateQuestion(q.id, (cur) => ({ ...cur, explanation: '' }))
+                            }
+                            className="text-[11px] font-medium text-slate-500 hover:text-red-600"
+                          >
+                            Xóa lời giải
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1">
+                        {LATEX_QUICK_SNIPPETS.map((item) => (
+                          <button
+                            key={item.label}
+                            type="button"
+                            onClick={() => appendLatexSnippetToExplanation(q.id, item.snippet)}
+                            className="px-2 py-0.5 rounded border border-slate-200 bg-white text-[11px] font-mono-code text-slate-700 hover:border-blue-400 hover:text-blue-700 transition-colors"
+                            title={`Chèn nhanh ${item.snippet}`}
+                          >
+                            {item.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
                         <textarea
                           value={q.explanation || ''}
                           onChange={(e) =>
@@ -2023,11 +2133,24 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                               explanation: e.target.value,
                             }))
                           }
-                          rows={2}
-                          placeholder="Nhập lời giải chi tiết (hỗ trợ LaTeX $...$)..."
-                          className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          rows={4}
+                          placeholder="Nhập lời giải chi tiết bằng LaTeX. Ví dụ: Ta có $y' = 3x^2 - 3 = 0 \\Leftrightarrow x = \\pm 1$..."
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white font-mono-code text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
                         />
-                      )}
+
+                        <div className="p-3 rounded-lg bg-white border border-slate-200 text-xs sm:text-sm text-slate-800 min-h-[100px]">
+                          <div className="text-[11px] font-semibold text-slate-400 mb-1.5">
+                            Xem trước hiển thị công thức:
+                          </div>
+                          {q.explanation?.trim() ? (
+                            <MathText text={q.explanation} />
+                          ) : (
+                            <span className="text-slate-400 italic">
+                              Nhập mã LaTeX ở bên trái để xem trước công thức hiển thị cho học sinh.
+                            </span>
+                          )}
+                        </div>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -2061,7 +2184,11 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                   className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-blue-700 text-white text-sm font-semibold hover:bg-blue-800 disabled:opacity-40 transition-colors"
                 >
                   <Save className="w-4 h-4" />
-                  {isSaving ? 'Đang lưu...' : 'Xuất bản lên Kho đề chung'}
+                  {isSaving
+                    ? 'Đang lưu...'
+                    : editingExam && !editingExam.exam.isPersonal
+                      ? 'Cập nhật đề thi'
+                      : 'Xuất bản lên Kho đề chung'}
                 </button>
               </>
             )}
@@ -2077,7 +2204,11 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
               }`}
             >
               <Save className="w-4 h-4" />
-              {user ? 'Lưu vào Kho đề cá nhân' : 'Đăng nhập để lưu đề'}
+              {user
+                ? editingExam && editingExam.exam.isPersonal
+                  ? 'Cập nhật đề cá nhân'
+                  : 'Lưu vào Kho đề cá nhân'
+                : 'Đăng nhập để lưu đề'}
             </button>
           </div>
         </div>
