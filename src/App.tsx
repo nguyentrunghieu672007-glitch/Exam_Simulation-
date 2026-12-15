@@ -468,7 +468,7 @@ function MainApp() {
                       className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-slate-200 bg-white text-sm font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
                     >
                       <FilePlus2 className="w-4 h-4 text-blue-700" />
-                      Tải đề &amp; Tách lọc tự động
+                      Soạn đề LaTeX &amp; Quản trị
                     </button>
                   ) : (
                     <button
@@ -748,18 +748,38 @@ function MainApp() {
             editingExam={editingExam}
             onClearEditingExam={() => setEditingExam(null)}
             onRequestSignIn={handleSignIn}
-            onExamSaved={async (_examId, isPersonal) => {
+            onExamSaved={async (_examId, isPersonal, regradeInfo) => {
               const wasEditing = Boolean(editingExam);
               setEditingExam(null);
               if (user) await loadUserWorkspaceData(user);
               setActiveTab('library');
-              showToast(
-                wasEditing
-                  ? 'Đã cập nhật đề thi và lời giải LaTeX!'
-                  : isPersonal
+              if (wasEditing) {
+                if (regradeInfo?.rulesUpdateRequired) {
+                  showToast(
+                    'Đã cập nhật đề thi! Để tự động chấm lại điểm bài đã nộp của học sinh, hãy copy firestore.rules và bấm Publish trong Firebase Console.',
+                  );
+                } else if (regradeInfo && regradeInfo.submissionsRegraded > 0) {
+                  showToast(
+                    `Đã cập nhật đề thi, đồng bộ ${regradeInfo.assignmentsUpdated} lớp học và tự động chấm lại điểm cho ${regradeInfo.submissionsRegraded} bài làm của học sinh!`,
+                  );
+                } else if (regradeInfo && regradeInfo.assignmentsUpdated > 0) {
+                  showToast(
+                    `Đã cập nhật đề thi và đồng bộ ${regradeInfo.assignmentsUpdated} đề đã giao trong lớp học!`,
+                  );
+                } else if (regradeInfo && regradeInfo.attemptsRegraded > 0) {
+                  showToast(
+                    `Đã cập nhật đề thi và tự động chấm lại ${regradeInfo.attemptsRegraded} lượt làm bài!`,
+                  );
+                } else {
+                  showToast('Đã cập nhật đề thi và đáp án/lời giải LaTeX!');
+                }
+              } else {
+                showToast(
+                  isPersonal
                     ? 'Đã lưu đề thi vào Kho đề cá nhân của bạn!'
                     : 'Đã xuất bản đề thi lên Kho đề chung!',
-              );
+                );
+              }
             }}
             onPreviewInExamRoom={(exam, questions) =>
               setActiveExamSession({ exam, questions })

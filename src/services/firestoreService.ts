@@ -17,6 +17,7 @@ import {
 import { getDownloadURL, ref as storageRef, uploadBytes } from 'firebase/storage';
 import { updateProfile, type User } from 'firebase/auth';
 import { db, handleFirestoreError, isUserAdmin, OperationType, storage } from '../firebase';
+import { gradeExam } from '../utils/examParser';
 import type {
   ClassAssignment,
   ClassInvite,
@@ -1211,3 +1212,288 @@ export async function fetchStudentClassWorkspace(
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
+
+export interface RegradeResultSummary {
+  assignmentsUpdated: number;
+  submissionsRegraded: number;
+  attemptsRegraded: number;
+  rulesUpdateRequired: boolean;
+}
+
+function regradeAnswersSummary(
+  rawSummary: string | undefined,
+  updatedQuestions: ExamQuestion[],
+  oldIdByOrder: Map<number, string>,
+): {
+  grading: ExamGradingResult;
+  remappedSummary: string;
+} | null {
+  if (!rawSummary) return null;
+  let parsed: StudentAnswersMap;
+  try {
+    parsed = JSON.parse(rawSummary) as StudentAnswersMap;
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object') return null;
+
+  const remapped: StudentAnswersMap = {};
+  for (const q of updatedQuestions) {
+    const direct = parsed[q.id];
+    const fallbackOldId = oldIdByOrder.get(q.order);
+    const resolved = direct ?? (fallbackOldId ? parsed[fallbackOldId] : undefined);
+    if (resolved) {
+      remapped[q.id] = resolved;
+    }
+  }
+
+  const grading = gradeExam(updatedQuestions, remapped);
+  return {
+    grading,
+    remappedSummary: JSON.stringify(remapped).slice(0, 39000),
+  };
+}
+
+function isPermissionDeniedError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
+  const code = (err as { code?: string })?.code?.toLowerCase() || '';
+  return (
+    code.includes('permission-denied') ||
+    msg.includes('permission-denied') ||
+    msg.includes('missing or insufficient permissions')
+  );
+}
+
+export async function syncAndRegradeExamAssignmentsAndSubmissions(params: {
+  user: User;
+  sourceExamId: string;
+  examMeta: Omit<Exam, 'id' | 'authorId' | 'createdAt' | 'updatedAt' | 'questions'>;
+  questions: ExamQuestion[];
+  previousQuestions?: ExamQuestion[];
+}): Promise<RegradeResultSummary> {
+  const { user, sourceExamId, examMeta, questions, previousQuestions = [] } = params;
+  const cleanSourceId = sanitizeId(sourceExamId);
+
+  const normalizedQuestions: ExamQuestion[] = questions.map((q, i) => ({
+    ...q,
+    id: sanitizeId(q.id || `q_${i + 1}`),
+    order: i + 1,
+    points: Number(q.points ?? (q.part === 'II' ? 1.0 : q.part === 'III' ? 0.5 : 0.25)),
+  }));
+
+  const defaultOldIdByOrder = new Map<number, string>();
+  previousQuestions.forEach((pq, idx) => {
+    defaultOldIdByOrder.set(pq.order || idx + 1, sanitizeId(pq.id || `q_${idx + 1}`));
+  });
+
+  let assignmentsUpdated = 0;
+  let submissionsRegraded = 0;
+  let attemptsRegraded = 0;
+  let rulesUpdateRequired = false;
+
+  const classrooms = await fetchTeacherClassrooms();
+  const targetStudentIds = new Set<string>([user.uid]);
+  const oldIdByExamOrAsgId = new Map<string, Map<number, string>>([
+    [cleanSourceId, defaultOldIdByOrder],
+  ]);
+
+  for (const cls of classrooms) {
+    // Include all classroom members so students who took the exam from Library are also re-graded
+    try {
+      const memSnap = await getDocs(
+        query(collection(db, 'classrooms', cls.id, 'members'), limit(200)),
+      );
+      memSnap.forEach((m) => targetStudentIds.add(m.id));
+    } catch {
+      // Ignore if member list cannot be read
+    }
+
+    const asgQuery = query(
+      collection(db, 'classrooms', cls.id, 'assignments'),
+      where('sourceExamId', '==', cleanSourceId),
+      limit(20),
+    );
+    const asgSnap = await getDocs(asgQuery);
+
+    for (const asgDoc of asgSnap.docs) {
+      const asgId = asgDoc.id;
+      const oldAsgQSnap = await getDocs(
+        collection(db, 'classrooms', cls.id, 'assignments', asgId, 'questions'),
+      );
+      const oldIdByOrder = new Map<number, string>(defaultOldIdByOrder);
+      const existingCreatedAt = new Map<string, unknown>();
+      const existingIds = new Set<string>();
+
+      oldAsgQSnap.forEach((d) => {
+        existingIds.add(d.id);
+        const data = d.data();
+        existingCreatedAt.set(d.id, data.createdAt);
+        if (typeof data.order === 'number') {
+          oldIdByOrder.set(data.order, d.id);
+        }
+      });
+      oldIdByExamOrAsgId.set(asgId, oldIdByOrder);
+
+      await updateDoc(asgDoc.ref, {
+        title: examMeta.title.slice(0, 200),
+        subject: examMeta.subject.slice(0, 60),
+        grade: examMeta.grade,
+        sourceCode: (examMeta.sourceCode || '').slice(0, 40),
+        description: (examMeta.description || '').slice(0, 600),
+        durationMinutes: examMeta.durationMinutes,
+        pdfUrl: (examMeta.pdfUrl || '').trim().slice(0, 780000),
+        pdfFileName: (examMeta.pdfFileName || '').trim().slice(0, 200),
+        showScoreToStudent: examMeta.showScoreToStudent !== false,
+        totalQuestions: normalizedQuestions.length,
+        part1Count: normalizedQuestions.filter((q) => q.part === 'I').length,
+        part2Count: normalizedQuestions.filter((q) => q.part === 'II').length,
+        part3Count: normalizedQuestions.filter((q) => q.part === 'III').length,
+        updatedAt: serverTimestamp(),
+      });
+
+      const nextIds = new Set<string>();
+      for (let offset = 0; offset < normalizedQuestions.length; offset += 40) {
+        const chunk = normalizedQuestions.slice(offset, offset + 40);
+        const batch = writeBatch(db);
+        for (const q of chunk) {
+          nextIds.add(q.id);
+          const qRef = doc(
+            db,
+            'classrooms',
+            cls.id,
+            'assignments',
+            asgId,
+            'questions',
+            q.id,
+          );
+          const payload: Record<string, unknown> = {
+            order: q.order,
+            part: q.part,
+            type: q.type,
+            stem: (q.stem || '').slice(0, 6000),
+            options: (q.options || []).slice(0, 4).map((o) => ({
+              key: o.key,
+              text: (o.text || '').slice(0, 1500),
+            })),
+            statements: (q.statements || []).slice(0, 4).map((s) => ({
+              id: s.id,
+              text: (s.text || '').slice(0, 1500),
+              isTrue: Boolean(s.isTrue),
+            })),
+            points: q.points,
+            authorId: user.uid,
+            createdAt: existingCreatedAt.get(q.id) || serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          };
+          if (q.imageUrl && q.imageUrl.length <= 350000) payload.imageUrl = q.imageUrl;
+          if (q.correctOption) payload.correctOption = q.correctOption.slice(0, 4);
+          if (q.shortAnswer) payload.shortAnswer = q.shortAnswer.slice(0, 12);
+          if (q.explanation && q.explanation.trim()) {
+            payload.explanation = q.explanation.trim().slice(0, 4000);
+          }
+          if (q.topic) payload.topic = q.topic.slice(0, 120);
+          batch.set(qRef, payload);
+        }
+        await batch.commit();
+      }
+
+      const removedIds = Array.from(existingIds).filter((id) => !nextIds.has(id));
+      for (let offset = 0; offset < removedIds.length; offset += 40) {
+        const chunk = removedIds.slice(offset, offset + 40);
+        const batch = writeBatch(db);
+        for (const remId of chunk) {
+          batch.delete(
+            doc(db, 'classrooms', cls.id, 'assignments', asgId, 'questions', remId),
+          );
+        }
+        await batch.commit();
+      }
+      assignmentsUpdated += 1;
+
+      // Regrade all student submissions for this classroom assignment
+      const subsSnap = await getDocs(
+        query(
+          collection(db, 'classrooms', cls.id, 'submissions'),
+          where('assignmentId', '==', asgId),
+          limit(200),
+        ),
+      );
+
+      for (const subDoc of subsSnap.docs) {
+        const subData = subDoc.data() as Omit<ClassSubmission, 'id'>;
+        if (subData.studentUid) {
+          targetStudentIds.add(subData.studentUid);
+        }
+        const regraded = regradeAnswersSummary(
+          subData.answersSummary,
+          normalizedQuestions,
+          oldIdByOrder,
+        );
+        if (!regraded) continue;
+
+        try {
+          await updateDoc(subDoc.ref, {
+            score: regraded.grading.totalScore,
+            maxScore: regraded.grading.maxScore,
+            part1Score: regraded.grading.part1Score,
+            part2Score: regraded.grading.part2Score,
+            part3Score: regraded.grading.part3Score,
+            correctCount: regraded.grading.correctCount,
+            totalCount: regraded.grading.totalCount,
+            answersSummary: regraded.remappedSummary,
+          });
+          submissionsRegraded += 1;
+        } catch (err) {
+          if (isPermissionDeniedError(err)) {
+            rulesUpdateRequired = true;
+          } else {
+            throw err;
+          }
+        }
+      }
+    }
+  }
+
+  // Regrade matching student attempts inside users/{studentUid}/attempts (both classroom assignments & direct library attempts)
+  for (const studentUid of targetStudentIds) {
+    try {
+      const attSnap = await getDocs(
+        query(collection(db, 'users', studentUid, 'attempts'), limit(60)),
+      );
+      for (const attDoc of attSnap.docs) {
+        const attData = attDoc.data() as Omit<ExamAttemptRecord, 'id'>;
+        const matchedOldMap = oldIdByExamOrAsgId.get(attData.examId);
+        if (!matchedOldMap) continue;
+        const regraded = regradeAnswersSummary(
+          attData.answersSummary,
+          normalizedQuestions,
+          matchedOldMap,
+        );
+        if (!regraded) continue;
+        await updateDoc(attDoc.ref, {
+          score: regraded.grading.totalScore,
+          maxScore: regraded.grading.maxScore,
+          part1Score: regraded.grading.part1Score,
+          part2Score: regraded.grading.part2Score,
+          part3Score: regraded.grading.part3Score,
+          correctCount: regraded.grading.correctCount,
+          totalCount: regraded.grading.totalCount,
+          answersSummary: regraded.remappedSummary,
+        });
+        attemptsRegraded += 1;
+      }
+    } catch (err) {
+      if (isPermissionDeniedError(err)) {
+        rulesUpdateRequired = true;
+      }
+    }
+  }
+
+  return {
+    assignmentsUpdated,
+    submissionsRegraded,
+    attemptsRegraded,
+    rulesUpdateRequired,
+  };
+}
+

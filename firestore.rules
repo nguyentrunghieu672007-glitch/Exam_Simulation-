@@ -98,7 +98,7 @@ service cloud.firestore {
 
       match /attempts/{attemptId} {
         allow get: if isValidId(attemptId) && isSignedIn() && (request.auth.uid == uid || isAdmin());
-        allow list: if isSignedIn() && request.auth.uid == uid;
+        allow list: if isSignedIn() && (request.auth.uid == uid || isAdmin());
         allow create: if isValidId(attemptId) && isSignedIn() && request.auth.uid == uid
           && request.resource.data.keys().hasAll(['ownerId', 'examId', 'examTitle', 'subject', 'score', 'maxScore', 'part1Score', 'part2Score', 'part3Score', 'correctCount', 'totalCount', 'durationSeconds', 'createdAt'])
           && request.resource.data.keys().hasOnly(['ownerId', 'examId', 'examTitle', 'subject', 'score', 'maxScore', 'part1Score', 'part2Score', 'part3Score', 'correctCount', 'totalCount', 'durationSeconds', 'answersSummary', 'createdAt'])
@@ -107,7 +107,14 @@ service cloud.firestore {
           && request.resource.data.maxScore is number && request.resource.data.maxScore >= 1 && request.resource.data.maxScore <= 100
           && (!('answersSummary' in request.resource.data) || (request.resource.data.answersSummary is string && request.resource.data.answersSummary.size() <= 40000))
           && request.resource.data.createdAt == request.time;
-        allow update: if isAdmin();
+        allow update: if isValidId(attemptId) && isAdmin()
+          && request.resource.data.ownerId == resource.data.ownerId
+          && request.resource.data.examId == resource.data.examId
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.score is number && request.resource.data.score >= 0 && request.resource.data.score <= 100
+          && request.resource.data.maxScore is number && request.resource.data.maxScore >= 1 && request.resource.data.maxScore <= 100
+          && (!('answersSummary' in request.resource.data) || (request.resource.data.answersSummary is string && request.resource.data.answersSummary.size() <= 40000))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['score', 'maxScore', 'part1Score', 'part2Score', 'part3Score', 'correctCount', 'totalCount', 'answersSummary']);
         allow delete: if isSignedIn() && (request.auth.uid == uid || isAdmin());
       }
 
@@ -283,7 +290,15 @@ service cloud.firestore {
           && request.resource.data.score is number && request.resource.data.score >= 0 && request.resource.data.score <= 100
           && (!('answersSummary' in request.resource.data) || (request.resource.data.answersSummary is string && request.resource.data.answersSummary.size() <= 40000))
           && request.resource.data.createdAt == request.time;
-        allow update: if false;
+        allow update: if isValidId(submissionId) && isAdmin()
+          && request.resource.data.classId == resource.data.classId
+          && request.resource.data.assignmentId == resource.data.assignmentId
+          && request.resource.data.studentUid == resource.data.studentUid
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.score is number && request.resource.data.score >= 0 && request.resource.data.score <= 100
+          && request.resource.data.maxScore is number && request.resource.data.maxScore >= 1 && request.resource.data.maxScore <= 100
+          && (!('answersSummary' in request.resource.data) || (request.resource.data.answersSummary is string && request.resource.data.answersSummary.size() <= 40000))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['score', 'maxScore', 'part1Score', 'part2Score', 'part3Score', 'correctCount', 'totalCount', 'answersSummary']);
         allow delete: if isAdmin();
       }
     }

@@ -4,27 +4,27 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
-  ClipboardPaste,
   Code2,
-  Crop,
   FileText,
   Filter,
-  ImagePlus,
   KeyRound,
   Layers,
   Play,
   Plus,
   Printer,
   Save,
-  Sparkles,
   Trash2,
   Upload,
   Wand2,
-  X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { isUserAdmin } from '../firebase';
-import { saveExamWithQuestions, uploadExamPdfFile } from '../services/firestoreService';
+import {
+  saveExamWithQuestions,
+  syncAndRegradeExamAssignmentsAndSubmissions,
+  uploadExamPdfFile,
+  type RegradeResultSummary,
+} from '../services/firestoreService';
 import type {
   Exam,
   ExamGrade,
@@ -33,23 +33,17 @@ import type {
   ExamStatus,
   ParsedExamResponse,
   QuestionType,
-  UploadedExamPage,
 } from '../types/exam';
 import {
   applyAnswerKeyToQuestions,
   buildExamSummaryCounts,
-  compressQuestionImage,
-  cropFigureFromPage,
-  filesToExamPages,
   getSafePdfHref,
   isValidShortAnswerFormat,
   parseAnswerKeyLocal,
   parseLatexExamLocal,
   smartParseRawTextLocal,
-  type ParsedAnswerKeyEntry,
 } from '../utils/examParser';
 import { ExamPdfPrintModal } from './ExamPdfPrintModal';
-import { FigureCropModal } from './FigureCropModal';
 import { MathText } from './MathText';
 
 interface AdminExamStudioProps {
@@ -57,7 +51,11 @@ interface AdminExamStudioProps {
   editingExam?: { exam: Exam; questions: ExamQuestion[] } | null;
   onClearEditingExam?: () => void;
   onRequestSignIn: () => void;
-  onExamSaved: (examId: string, isPersonal: boolean) => void;
+  onExamSaved: (
+    examId: string,
+    isPersonal: boolean,
+    regradeInfo?: RegradeResultSummary,
+  ) => void;
   onPreviewInExamRoom: (exam: Exam, questions: ExamQuestion[]) => void;
 }
 
@@ -129,13 +127,7 @@ Cho hàm số $y = \\dfrac{2x-1}{x+1}$. Tiệm cận đứng của đồ thị h
 \\end{ex}
 
 \\begin{ex}
-\\immini{
 Cho hình chóp $S.ABCD$ có đáy $ABCD$ là hình vuông cạnh $a$, $SA \\perp (ABCD)$ và $SA = a\\sqrt{3}$. Xét tính đúng sai của các mệnh đề sau:
-}{
-\\begin{tikzpicture}
-% Hình vẽ minh họa (có thể dán ảnh chụp hình vào câu này)
-\\end{tikzpicture}
-}
 \\choiceTF
 {\\True $BC \\perp (SAB)$}
 {\\True Thể tích khối chóp $S.ABCD$ bằng $\\dfrac{a^3\\sqrt{3}}{3}$}
@@ -173,7 +165,6 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
   const adminFlag = isUserAdmin(user);
 
   const [rawText, setRawText] = useState('');
-  const [pages, setPages] = useState<UploadedExamPage[]>([]);
   const [filteredNoise, setFilteredNoise] = useState<string[]>([]);
   const [showNoiseLog, setShowNoiseLog] = useState(false);
 
@@ -194,14 +185,11 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
   const [filterType, setFilterType] = useState<'all' | 'I' | 'II' | 'III' | 'issues'>('all');
   const [previewMathIds, setPreviewMathIds] = useState<string[]>([]);
 
-  const [isParsing, setIsParsing] = useState(false);
-  const [isCroppingFigures, setIsCroppingFigures] = useState(false);
   const [appendOnParse, setAppendOnParse] = useState(false);
   const [expandedExplanationIds, setExpandedExplanationIds] = useState<string[]>([]);
   const [parseStatusMsg, setParseStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [cropTargetQuestionId, setCropTargetQuestionId] = useState<string | null>(null);
   const [pdfModalConfig, setPdfModalConfig] = useState<{
     open: boolean;
     includeAnswers: boolean;
@@ -209,11 +197,9 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
 
   // Answer Key Importer State
   const [answerKeyText, setAnswerKeyText] = useState('');
-  const [answerKeyPages, setAnswerKeyPages] = useState<UploadedExamPage[]>([]);
   const [answerNumberingMode, setAnswerNumberingMode] = useState<
     'smart' | 'per_part' | 'continuous'
   >('smart');
-  const [isParsingAnswerKey, setIsParsingAnswerKey] = useState(false);
   const [answerKeyStatus, setAnswerKeyStatus] = useState<string | null>(null);
 
   useEffect(() => {
@@ -268,110 +254,9 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     });
   };
 
-  const extractClipboardImageFiles = (e: React.ClipboardEvent): File[] => {
-    const files: File[] = [];
-    const items = e.clipboardData?.items;
-    if (items) {
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i];
-        if (item.kind === 'file' && item.type.startsWith('image/')) {
-          const f = item.getAsFile();
-          if (f) files.push(f);
-        }
-      }
-    }
-    if (files.length === 0 && e.clipboardData?.files) {
-      for (let i = 0; i < e.clipboardData.files.length; i++) {
-        const f = e.clipboardData.files[i];
-        if (f.type.startsWith('image/')) files.push(f);
-      }
-    }
-    return files;
-  };
-
-  const handlePasteExamImage = async (e: React.ClipboardEvent) => {
-    const imgFiles = extractClipboardImageFiles(e);
-    if (imgFiles.length === 0) return;
-    e.preventDefault();
-    setErrorMsg(null);
-    setParseStatusMsg('Đang xử lý ảnh đề thi vừa dán...');
-    try {
-      const converted = await filesToExamPages(imgFiles);
-      setPages((prev) => [
-        ...prev,
-        ...converted.map((p, idx) => ({
-          ...p,
-          pageIndex: prev.length + idx,
-          label: `Ảnh dán #${prev.length + idx + 1}`,
-        })),
-      ]);
-      setParseStatusMsg(`Đã dán trực tiếp ${converted.length} ảnh đề thi vào danh sách.`);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể đọc ảnh từ clipboard.');
-      setParseStatusMsg(null);
-    }
-  };
-
-  const handleRemoveExamPage = (pageIndex: number) => {
-    setPages((prev) =>
-      prev
-        .filter((p) => p.pageIndex !== pageIndex)
-        .map((p, idx) => ({ ...p, pageIndex: idx })),
-    );
-  };
-
-  const handleUploadAnswerKeyPages = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-    setErrorMsg(null);
-    try {
-      const converted = await filesToExamPages(files);
-      setAnswerKeyPages((prev) => [
-        ...prev,
-        ...converted.map((p, idx) => ({ ...p, pageIndex: prev.length + idx })),
-      ]);
-      setAnswerKeyStatus(`Đã nạp thêm ${converted.length} trang ảnh/PDF bảng đáp án.`);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể đọc tệp đáp án.');
-    } finally {
-      e.target.value = '';
-    }
-  };
-
-  const handlePasteAnswerKeyImage = async (e: React.ClipboardEvent) => {
-    const imgFiles = extractClipboardImageFiles(e);
-    if (imgFiles.length === 0) return;
-    e.preventDefault();
-    setErrorMsg(null);
-    try {
-      const converted = await filesToExamPages(imgFiles);
-      setAnswerKeyPages((prev) => [
-        ...prev,
-        ...converted.map((p, idx) => ({
-          ...p,
-          pageIndex: prev.length + idx,
-          label: `Ảnh đáp án #${prev.length + idx + 1}`,
-        })),
-      ]);
-      setAnswerKeyStatus(
-        `Đã dán trực tiếp ${converted.length} ảnh bảng đáp án từ clipboard. Bấm "Đọc bằng AI" để nạp.`,
-      );
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể đọc ảnh đáp án từ clipboard.');
-    }
-  };
-
-  const handleRemoveAnswerKeyPage = (pageIndex: number) => {
-    setAnswerKeyPages((prev) =>
-      prev
-        .filter((p) => p.pageIndex !== pageIndex)
-        .map((p, idx) => ({ ...p, pageIndex: idx })),
-    );
-  };
-
   const handleApplyAnswerKeyLocal = () => {
     if (questions.length === 0) {
-      setErrorMsg('Hãy tách hoặc thêm câu hỏi trước khi nạp đáp án.');
+      setErrorMsg('Hãy tạo hoặc thêm câu hỏi trước khi nạp đáp án.');
       return;
     }
     if (!answerKeyText.trim()) {
@@ -381,7 +266,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     setErrorMsg(null);
     const entries = parseAnswerKeyLocal(answerKeyText);
     if (entries.length === 0) {
-      setErrorMsg('Không nhận diện được cặp câu/đáp án từ văn bản. Thử bấm "Đọc bảng đáp án bằng AI".');
+      setErrorMsg('Không nhận diện được cặp câu/đáp án từ văn bản. Vui lòng kiểm tra lại định dạng (ví dụ: 1.A 2.B · 1. ĐĐSS · 1. -1,5).');
       return;
     }
     const { updated, matchedCount } = applyAnswerKeyToQuestions(
@@ -395,170 +280,40 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     );
   };
 
-  const handleApplyAnswerKeyAi = async () => {
-    if (questions.length === 0) {
-      setErrorMsg('Hãy tách hoặc thêm câu hỏi trước khi nạp đáp án.');
-      return;
-    }
-    if (!answerKeyText.trim() && answerKeyPages.length === 0) {
-      setErrorMsg('Vui lòng dán văn bản hoặc tải ảnh/PDF bảng đáp án.');
-      return;
-    }
-    setIsParsingAnswerKey(true);
-    setErrorMsg(null);
-    try {
-      const res = await fetch('/api/parse-answer-key', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          rawText: answerKeyText.trim() || undefined,
-          pages: answerKeyPages.map((p) => ({
-            pageIndex: p.pageIndex,
-            mimeType: p.mimeType,
-            dataBase64: p.aiBase64 || p.base64,
-          })),
-          partCounts: {
-            part1: questions.filter((q) => q.part === 'I').length,
-            part2: questions.filter((q) => q.part === 'II').length,
-            part3: questions.filter((q) => q.part === 'III').length,
-          },
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Không thể đọc bảng đáp án.');
-
-      const entries: ParsedAnswerKeyEntry[] = (data.entries || []).map(
-        (item: {
-          part?: string;
-          questionNumber?: number;
-          mcqOption?: string;
-          tfBooleans?: boolean[];
-          shortAnswer?: string;
-        }) => ({
-          part:
-            item.part === 'I' || item.part === 'II' || item.part === 'III'
-              ? item.part
-              : 'AUTO',
-          questionNumber: Number(item.questionNumber || 0),
-          mcqOption: ['A', 'B', 'C', 'D'].includes((item.mcqOption || '').toUpperCase())
-            ? (item.mcqOption!.toUpperCase() as 'A' | 'B' | 'C' | 'D')
-            : undefined,
-          tfBooleans:
-            Array.isArray(item.tfBooleans) && item.tfBooleans.length === 4
-              ? ([
-                  Boolean(item.tfBooleans[0]),
-                  Boolean(item.tfBooleans[1]),
-                  Boolean(item.tfBooleans[2]),
-                  Boolean(item.tfBooleans[3]),
-                ] as [boolean, boolean, boolean, boolean])
-              : undefined,
-          shortAnswer: item.shortAnswer ? String(item.shortAnswer).slice(0, 4) : undefined,
-        }),
-      );
-
-      const { updated, matchedCount } = applyAnswerKeyToQuestions(
-        questions,
-        entries,
-        answerNumberingMode,
-      );
-      setQuestions(updated);
-      setAnswerKeyStatus(
-        `AI đã đọc và nạp đáp án cho ${matchedCount}/${questions.length} câu hỏi${
-          data.detectedExamCode ? ` (${data.detectedExamCode})` : ''
-        }.`,
-      );
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Lỗi đọc bảng đáp án.');
-    } finally {
-      setIsParsingAnswerKey(false);
-    }
-  };
-
-  const handleUploadPages = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleUploadLatexFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
     setErrorMsg(null);
 
-    const fileArr = Array.from(files);
-    const texFiles = fileArr.filter((f) => /\.(tex|txt)$/i.test(f.name));
-    const mediaFiles = fileArr.filter((f) => !/\.(tex|txt)$/i.test(f.name));
+    const fileArr = Array.from(files).filter((f) => /\.(tex|txt)$/i.test(f.name));
+    if (fileArr.length === 0) {
+      setErrorMsg('Vui lòng chọn tệp định dạng .tex hoặc .txt.');
+      e.target.value = '';
+      return;
+    }
 
     try {
-      if (texFiles.length > 0) {
-        const contents = await Promise.all(texFiles.map((f) => f.text()));
-        const joined = contents.join('\n\n');
-        setRawText((prev) => (prev.trim() ? `${prev}\n\n${joined}` : joined));
-      }
-
-      if (mediaFiles.length > 0) {
-        setParseStatusMsg('Đang xử lý ảnh / chuyển trang PDF...');
-        const firstPdf = mediaFiles.find(
-          (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf'),
-        );
-        if (firstPdf && !pdfUrl && firstPdf.size <= 550 * 1024) {
-          const uploaded = await uploadExamPdfFile(firstPdf, user?.uid || 'local').catch(
-            () => null,
-          );
-          if (uploaded) {
-            setPdfUrl(uploaded.pdfUrl);
-            setPdfFileName(uploaded.pdfFileName);
-          }
-        }
-        const converted = await filesToExamPages(mediaFiles);
-        setPages((prev) => [
-          ...prev,
-          ...converted.map((p, idx) => ({ ...p, pageIndex: prev.length + idx })),
-        ]);
-        setParseStatusMsg(
-          `Đã nạp ${converted.length} trang đề thi${texFiles.length > 0 ? ` và ${texFiles.length} file LaTeX` : ''} sẵn sàng tách câu & cắt hình.`,
-        );
-      } else if (texFiles.length > 0) {
-        setParseStatusMsg(
-          `Đã nạp ${texFiles.length} file LaTeX (.tex/.txt) vào khung văn bản. Bấm "Tạo câu từ mẫu LaTeX" để dựng câu hỏi.`,
-        );
-      }
+      const contents = await Promise.all(fileArr.map((f) => f.text()));
+      const joined = contents.join('\n\n');
+      setRawText((prev) => (prev.trim() ? `${prev}\n\n${joined}` : joined));
+      setParseStatusMsg(
+        `Đã nạp ${fileArr.length} file LaTeX (.tex/.txt) vào khung nhập liệu. Bấm "Tạo câu từ mã LaTeX" để dựng đề.`,
+      );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể đọc tệp đã chọn.');
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể đọc tệp .tex/.txt đã chọn.');
       setParseStatusMsg(null);
     } finally {
       e.target.value = '';
     }
   };
 
-  const normalizeParsedIntoQuestions = async (
+  const normalizeParsedIntoQuestions = (
     parsed: ParsedExamResponse,
-    uploadedPages: UploadedExamPage[],
     shouldAppend = false,
   ) => {
     const rawList = parsed.questions || [];
-    const croppedResults = await Promise.all(
-      rawList.map(async (pq) => {
-        let croppedUrl = pq.imageUrl;
-        let resolvedPageIdx = pq.figurePageIndex;
-        const resolvedBox = pq.figureBox;
-
-        if (!croppedUrl && pq.hasFigure && resolvedBox && uploadedPages.length > 0) {
-          const idx =
-            uploadedPages.length === 1
-              ? 0
-              : Math.max(0, Math.min(uploadedPages.length - 1, resolvedPageIdx ?? 0));
-          resolvedPageIdx = idx;
-          const targetPage = uploadedPages[idx];
-          if (targetPage) {
-            try {
-              croppedUrl = await cropFigureFromPage(targetPage.dataUrl, resolvedBox);
-            } catch {
-              // Leave empty for manual crop if automatic box fails
-            }
-          }
-        }
-        return { croppedUrl, resolvedPageIdx, resolvedBox };
-      }),
-    );
-
     const startOrder = shouldAppend ? questions.length : 0;
     const built: ExamQuestion[] = rawList.map((pq, i) => {
-      const { croppedUrl, resolvedPageIdx, resolvedBox } = croppedResults[i];
       const qType: QuestionType =
         pq.type === 'true_false' || pq.part === 'II'
           ? 'true_false'
@@ -595,9 +350,6 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
         part: qPart,
         type: qType,
         stem: (pq.stem || '').trim(),
-        imageUrl: croppedUrl,
-        figurePageIndex: resolvedPageIdx,
-        figureBox: resolvedBox,
         options,
         correctOption: qType === 'mcq' ? (pq.correctOption as 'A' | 'B' | 'C' | 'D' | '') || '' : '',
         statements,
@@ -629,22 +381,20 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     setSelectedIds([]);
   };
 
-  const handleInstantLocalParse = async () => {
+  const handleInstantLocalParse = () => {
     if (!rawText.trim()) {
       setErrorMsg('Vui lòng dán nội dung văn bản đề thi để tách lọc nhanh.');
       return;
     }
     setErrorMsg(null);
     const parsed = smartParseRawTextLocal(rawText, subject, grade);
-    await normalizeParsedIntoQuestions(parsed, pages, appendOnParse && questions.length > 0);
+    normalizeParsedIntoQuestions(parsed, appendOnParse && questions.length > 0);
     setParseStatusMsg(
-      `${appendOnParse && questions.length > 0 ? 'Đã thêm' : 'Đã tách được'} ${parsed.questions.length} câu hỏi và tự lọc bỏ ${parsed.filteredNoise.length} dòng tiêu đề/nhiễu/trùng.${
-        pages.length > 0 ? ' Bấm "Cắt hình tự động (Nhanh)" bên dưới để AI tự cắt hình từ các trang ảnh.' : ''
-      }`,
+      `${appendOnParse && questions.length > 0 ? 'Đã thêm' : 'Đã tách được'} ${parsed.questions.length} câu hỏi và tự lọc bỏ ${parsed.filteredNoise.length} dòng tiêu đề/nhiễu/trùng.`,
     );
   };
 
-  const handleCreateFromLatex = async () => {
+  const handleCreateFromLatex = () => {
     if (!rawText.trim()) {
       setErrorMsg('Vui lòng dán mã nguồn / mẫu đề LaTeX vào ô văn bản phía trên trước.');
       return;
@@ -653,257 +403,15 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     const parsed = parseLatexExamLocal(rawText, subject, grade);
     if (parsed.questions.length === 0) {
       setErrorMsg(
-        'Không tìm thấy câu hỏi dạng \\begin{ex}...\\end{ex} hoặc Câu 1... trong nội dung LaTeX. Hãy kiểm tra lại hoặc thử nút "Tách câu & Cắt hình bằng AI".',
+        'Không tìm thấy câu hỏi dạng \\begin{ex}...\\end{ex} hoặc Câu 1... trong nội dung LaTeX. Hãy kiểm tra lại cú pháp hoặc thử nút "Tách lọc văn bản nhanh".',
       );
       return;
     }
     const shouldAppend = appendOnParse && questions.length > 0;
-    await normalizeParsedIntoQuestions(parsed, pages, shouldAppend);
-    const figHintCount = parsed.questions.filter((q) => q.hasFigure).length;
+    normalizeParsedIntoQuestions(parsed, shouldAppend);
     setParseStatusMsg(
-      `${shouldAppend ? 'Đã nối thêm' : 'Đã tạo'} ${parsed.questions.length} câu hỏi từ mẫu LaTeX (giữ nguyên công thức Toán & đáp án \\True).${
-        figHintCount > 0
-          ? ` Có ${figHintCount} câu cần hình minh họa — bạn có thể Ctrl+V dán ảnh trực tiếp vào từng câu hoặc bấm cắt hình.`
-          : ''
-      }`,
+      `${shouldAppend ? 'Đã nối thêm' : 'Đã tạo'} ${parsed.questions.length} câu hỏi từ mã LaTeX (giữ nguyên công thức Toán, đáp án \\True và \\loigiai).`,
     );
-  };
-
-  const runConcurrentBatches = async <T, R>(
-    items: T[],
-    concurrency: number,
-    worker: (item: T, idx: number) => Promise<R>,
-  ): Promise<R[]> => {
-    const results: R[] = new Array(items.length);
-    let cursor = 0;
-    const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
-      while (true) {
-        const current = cursor++;
-        if (current >= items.length) break;
-        results[current] = await worker(items[current], current);
-      }
-    });
-    await Promise.all(runners);
-    return results;
-  };
-
-  const handleAiParse = async () => {
-    if (!rawText.trim() && pages.length === 0) {
-      setErrorMsg('Hãy dán văn bản đề thi hoặc tải lên ảnh/PDF trang đề trước.');
-      return;
-    }
-    setIsParsing(true);
-    setErrorMsg(null);
-    const startedAt = performance.now();
-
-    try {
-      const targetPages = pages.slice(0, 12);
-      const useParallelBatches = !rawText.trim() && targetPages.length > 2;
-
-      if (!useParallelBatches) {
-        setParseStatusMsg('AI tốc độ cao đang đọc đề, chuẩn hóa công thức & cắt hình...');
-        const res = await fetch('/api/parse-exam', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            rawText: rawText.trim() || undefined,
-            totalPages: targetPages.length,
-            pages: targetPages.map((p) => ({
-              pageIndex: p.pageIndex,
-              mimeType: p.mimeType,
-              dataBase64: p.aiBase64 || p.base64,
-            })),
-            subjectHint: subject,
-            gradeHint: grade,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data.error || 'Không thể tách đề bằng AI.');
-        }
-        await normalizeParsedIntoQuestions(data as ParsedExamResponse, pages);
-        const sec = ((performance.now() - startedAt) / 1000).toFixed(1);
-        setParseStatusMsg(
-          `Hoàn tất trong ${sec}s: trích xuất ${(data.questions || []).length} câu hỏi, lọc bỏ ${(data.filteredNoise || []).length} mục nhiễu & tự động cắt hình.`,
-        );
-      } else {
-        // Split into 2-page chunks and run up to 3 chunks in parallel for fast multi-page PDF/image parsing
-        const batches: UploadedExamPage[][] = [];
-        for (let i = 0; i < targetPages.length; i += 2) {
-          batches.push(targetPages.slice(i, i + 2));
-        }
-        let completedPages = 0;
-        setParseStatusMsg(
-          `Đang xử lý song song ${targetPages.length} trang đề thi (0/${targetPages.length} trang)...`,
-        );
-
-        const batchResponses = await runConcurrentBatches(batches, 3, async (batch) => {
-          const res = await fetch('/api/parse-exam', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              totalPages: targetPages.length,
-              pages: batch.map((p) => ({
-                pageIndex: p.pageIndex,
-                mimeType: p.mimeType,
-                dataBase64: p.aiBase64 || p.base64,
-              })),
-              subjectHint: subject,
-              gradeHint: grade,
-            }),
-          });
-          const data = await res.json();
-          if (!res.ok) {
-            throw new Error(data.error || 'Không thể tách đề bằng AI.');
-          }
-          completedPages += batch.length;
-          setParseStatusMsg(
-            `Đang xử lý song song ${targetPages.length} trang (${completedPages}/${targetPages.length} trang)...`,
-          );
-          return data as ParsedExamResponse;
-        });
-
-        const mergedQuestions: ParsedExamResponse['questions'] = [];
-        const mergedNoise = new Set<string>();
-        const seenStems = new Set<string>();
-
-        for (const br of batchResponses) {
-          for (const n of br.filteredNoise || []) {
-            if (n.trim()) mergedNoise.add(n.trim());
-          }
-          for (const q of br.questions || []) {
-            const stemKey = (q.stem || '').trim().toLowerCase().slice(0, 75);
-            if (stemKey && seenStems.has(stemKey)) continue;
-            if (stemKey) seenStems.add(stemKey);
-            mergedQuestions.push(q);
-          }
-        }
-
-        const firstMeta = batchResponses[0];
-        const mergedResponse: ParsedExamResponse = {
-          examTitle: firstMeta?.examTitle || examTitle,
-          subject: firstMeta?.subject || subject,
-          grade: firstMeta?.grade || grade,
-          durationMinutes: firstMeta?.durationMinutes || durationMinutes,
-          filteredNoise: Array.from(mergedNoise),
-          questions: mergedQuestions,
-        };
-
-        await normalizeParsedIntoQuestions(mergedResponse, pages);
-        const sec = ((performance.now() - startedAt) / 1000).toFixed(1);
-        setParseStatusMsg(
-          `Hoàn tất trong ${sec}s (${targetPages.length} trang): tách ${mergedQuestions.length} câu hỏi & tự động cắt hình.`,
-        );
-      }
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Lỗi phân tích AI.');
-      setParseStatusMsg(null);
-    } finally {
-      setIsParsing(false);
-    }
-  };
-
-  const handleFastAutoCropFigures = async () => {
-    if (pages.length === 0 || questions.length === 0) {
-      setErrorMsg('Cần có cả danh sách câu hỏi và ảnh/PDF trang đề để cắt hình.');
-      return;
-    }
-    setIsCroppingFigures(true);
-    setErrorMsg(null);
-    const startedAt = performance.now();
-    setParseStatusMsg('AI đang định vị nhanh vùng hình vẽ trên các trang đề...');
-
-    try {
-      const targetPages = pages.slice(0, 12);
-      const batches: UploadedExamPage[][] = [];
-      for (let i = 0; i < targetPages.length; i += 3) {
-        batches.push(targetPages.slice(i, i + 3));
-      }
-
-      const qPayload = questions.map((q) => ({ order: q.order, stem: q.stem }));
-      const batchResults = await runConcurrentBatches(batches, 3, async (batch) => {
-        const res = await fetch('/api/detect-figures', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            questions: qPayload,
-            totalPages: targetPages.length,
-            pages: batch.map((p) => ({
-              pageIndex: p.pageIndex,
-              mimeType: p.mimeType,
-              dataBase64: p.aiBase64 || p.base64,
-            })),
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Không thể định vị hình ảnh.');
-        return (data.detections || []) as Array<{
-          questionOrder: number;
-          hasFigure: boolean;
-          figurePageIndex?: number;
-          figureBox?: { ymin: number; xmin: number; ymax: number; xmax: number };
-        }>;
-      });
-
-      const detectionByOrder = new Map<
-        number,
-        { pageIdx: number; box: { ymin: number; xmin: number; ymax: number; xmax: number } }
-      >();
-      for (const list of batchResults) {
-        for (const d of list) {
-          if (d.hasFigure && d.figureBox && !detectionByOrder.has(d.questionOrder)) {
-            const idx = Math.max(
-              0,
-              Math.min(pages.length - 1, d.figurePageIndex ?? 0),
-            );
-            detectionByOrder.set(d.questionOrder, { pageIdx: idx, box: d.figureBox });
-          }
-        }
-      }
-
-      const cropEntries = await Promise.all(
-        Array.from(detectionByOrder.entries()).map(async ([order, info]) => {
-          const targetPage = pages[info.pageIdx];
-          if (!targetPage) return null;
-          try {
-            const croppedUrl = await cropFigureFromPage(targetPage.dataUrl, info.box);
-            return { order, croppedUrl, pageIdx: info.pageIdx, box: info.box };
-          } catch {
-            return null;
-          }
-        }),
-      );
-
-      const croppedMap = new Map(
-        cropEntries
-          .filter((e): e is NonNullable<typeof e> => Boolean(e))
-          .map((e) => [e.order, e]),
-      );
-
-      if (croppedMap.size > 0) {
-        setQuestions((prev) =>
-          prev.map((q) => {
-            const hit = croppedMap.get(q.order);
-            if (!hit) return q;
-            return {
-              ...q,
-              imageUrl: hit.croppedUrl,
-              figurePageIndex: hit.pageIdx,
-              figureBox: hit.box,
-            };
-          }),
-        );
-      }
-
-      const sec = ((performance.now() - startedAt) / 1000).toFixed(1);
-      setParseStatusMsg(
-        `Đã tự động cắt & gắn ${croppedMap.size} hình minh họa trong ${sec}s.`,
-      );
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Lỗi cắt hình tự động.');
-    } finally {
-      setIsCroppingFigures(false);
-    }
   };
 
   const getQuestionIssues = (q: ExamQuestion): string[] => {
@@ -1043,80 +551,6 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     });
   };
 
-  const handleUploadSingleQuestionImage = async (
-    qId: string,
-    e: React.ChangeEvent<HTMLInputElement>,
-  ) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const dataUrl = await compressQuestionImage(file);
-      updateQuestion(qId, (q) => ({
-        ...q,
-        imageUrl: dataUrl,
-        figureBox: undefined,
-        figurePageIndex: undefined,
-        qualityWarning: undefined,
-      }));
-    } catch {
-      setErrorMsg('Không thể tải hình minh họa cho câu hỏi.');
-    } finally {
-      e.target.value = '';
-    }
-  };
-
-  const handlePasteQuestionImage = async (qId: string, e: React.ClipboardEvent) => {
-    const imgFiles = extractClipboardImageFiles(e);
-    if (imgFiles.length === 0) return;
-    e.preventDefault();
-    e.stopPropagation();
-    setErrorMsg(null);
-    try {
-      const dataUrl = await compressQuestionImage(imgFiles[0]);
-      updateQuestion(qId, (q) => ({
-        ...q,
-        imageUrl: dataUrl,
-        figureBox: undefined,
-        figurePageIndex: undefined,
-        qualityWarning: undefined,
-      }));
-      setParseStatusMsg('Đã dán ảnh trực tiếp vào câu hỏi.');
-    } catch {
-      setErrorMsg('Không thể xử lý ảnh vừa dán vào câu hỏi.');
-    }
-  };
-
-  const handlePasteQuestionImageFromClipboardApi = async (qId: string) => {
-    setErrorMsg(null);
-    try {
-      if (!navigator.clipboard || !navigator.clipboard.read) {
-        setErrorMsg('Trình duyệt chưa hỗ trợ nút đọc Clipboard — hãy click vào khung dán ảnh của câu hỏi và nhấn Ctrl+V.');
-        return;
-      }
-      const items = await navigator.clipboard.read();
-      for (const item of items) {
-        const imgType = item.types.find((t) => t.startsWith('image/'));
-        if (imgType) {
-          const blob = await item.getType(imgType);
-          const file = new File([blob], 'pasted-figure.png', { type: imgType });
-          const dataUrl = await compressQuestionImage(file);
-          updateQuestion(qId, (q) => ({
-            ...q,
-            imageUrl: dataUrl,
-            figureBox: undefined,
-            figurePageIndex: undefined,
-            qualityWarning: undefined,
-          }));
-          setParseStatusMsg('Đã dán ảnh từ clipboard vào câu hỏi.');
-          return;
-        }
-      }
-      setErrorMsg('Trong clipboard hiện không có hình ảnh. Hãy chụp/sao chép ảnh rồi thử lại.');
-    } catch {
-      setErrorMsg('Hãy click vào ô "Dán ảnh trực tiếp (Ctrl+V)" trên câu hỏi và nhấn Ctrl+V (hoặc Cmd+V).');
-    }
-  };
-
   const handleSaveExam = async (saveAsPersonal: boolean) => {
     if (!user) {
       onRequestSignIn();
@@ -1136,27 +570,44 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     setIsSaving(true);
     setErrorMsg(null);
     try {
-      const counts = buildExamSummaryCounts(questions);
+      const normalizedQs = reindexQuestions(questions);
+      const counts = buildExamSummaryCounts(normalizedQs);
+      const examMetaPayload = {
+        title: examTitle.trim(),
+        subject,
+        grade,
+        sourceCode,
+        description:
+          description.trim() ||
+          `Đề ${subject} gồm ${counts.totalQuestions} câu chuẩn cấu trúc 3 phần.`,
+        durationMinutes: Number(durationMinutes) || 90,
+        status: saveAsPersonal ? ('published' as ExamStatus) : status,
+        pdfUrl: trimmedPdf || '',
+        pdfFileName: pdfFileName.trim() || (trimmedPdf ? 'de-thi.pdf' : ''),
+        showScoreToStudent,
+        ...counts,
+      };
+
       const id = await saveExamWithQuestions({
         user,
         examId: editingExam?.exam.id,
-        examMeta: {
-          title: examTitle.trim(),
-          subject,
-          grade,
-          sourceCode,
-          description: description.trim() || `Đề ${subject} gồm ${counts.totalQuestions} câu chuẩn cấu trúc 3 phần.`,
-          durationMinutes: Number(durationMinutes) || 90,
-          status: saveAsPersonal ? 'published' : status,
-          pdfUrl: trimmedPdf || '',
-          pdfFileName: pdfFileName.trim() || (trimmedPdf ? 'de-thi.pdf' : ''),
-          showScoreToStudent,
-          ...counts,
-        },
-        questions: reindexQuestions(questions),
+        examMeta: examMetaPayload,
+        questions: normalizedQs,
         saveAsPersonal,
       });
-      onExamSaved(id, saveAsPersonal);
+
+      let regradeInfo: RegradeResultSummary | undefined;
+      if (!saveAsPersonal && adminFlag) {
+        regradeInfo = await syncAndRegradeExamAssignmentsAndSubmissions({
+          user,
+          sourceExamId: id,
+          examMeta: examMetaPayload,
+          questions: normalizedQs,
+          previousQuestions: editingExam?.questions || [],
+        });
+      }
+
+      onExamSaved(id, saveAsPersonal, regradeInfo);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Lỗi khi lưu đề thi.');
     } finally {
@@ -1227,18 +678,29 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                 : 'Trình soạn & Tách lọc đề thông minh · Lưu vào kho đề cá nhân'}
             </div>
             <h2 className="text-2xl font-display font-bold text-slate-900">
-              Nhập đề, tự lọc nhiễu &amp; cắt hình từ đề bài
+              Nhập mã nguồn LaTeX &amp; Dựng đề thi
             </h2>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap shrink-0">
+              <Upload className="w-3.5 h-3.5 text-blue-700" />
+              Nạp file .tex / .txt
+              <input
+                type="file"
+                accept=".tex,.txt"
+                multiple
+                onChange={handleUploadLatexFile}
+                className="hidden"
+              />
+            </label>
             <button
               type="button"
               onClick={() => setRawText(SAMPLE_MESSY_EXAM_TEXT)}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
             >
               <FileText className="w-3.5 h-3.5" />
-              Nạp đề mẫu lộn xộn
+              Nạp đề văn bản mẫu
             </button>
             <button
               type="button"
@@ -1272,132 +734,48 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
           </div>
         </div>
 
-        {/* Two-Column Input: Upload Pages/PDF + Paste Raw Exam Text */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* Upload Images / PDF */}
-          <div
-            className="lg:col-span-5 flex flex-col gap-3"
-            onPaste={handlePasteExamImage}
-          >
-            <label className="text-xs font-semibold text-slate-700">
-              1. Tải ảnh đề thi, PDF, file .tex hoặc Ctrl+V dán ảnh
-            </label>
-            <label
-              tabIndex={0}
-              className="border-2 border-dashed border-slate-300 hover:border-blue-500 focus:outline-none focus:border-blue-600 rounded-xl p-5 bg-slate-50/70 cursor-pointer transition-colors flex flex-col items-center justify-center text-center gap-2 min-h-[140px]"
-            >
-              <Upload className="w-6 h-6 text-blue-700" />
-              <div className="text-sm font-medium text-slate-800">
-                Chọn PDF, ảnh trang đề, file .tex hoặc Ctrl+V
-              </div>
-              <span className="text-xs text-slate-500">
-                Hỗ trợ tách từ ảnh đề, file LaTeX (.tex) và khoanh cắt hình minh họa
-              </span>
-              <input
-                type="file"
-                accept="application/pdf,image/*,.tex,.txt"
-                multiple
-                onChange={handleUploadPages}
-                className="hidden"
-              />
-            </label>
-
-            {pages.length > 0 && (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-xs text-slate-600">
-                  <span>Đã nạp {pages.length} trang</span>
-                  <button
-                    type="button"
-                    onClick={() => setPages([])}
-                    className="text-red-600 hover:underline font-medium"
-                  >
-                    Xóa tất cả trang
-                  </button>
-                </div>
-                <div className="flex gap-2.5 overflow-x-auto pb-1 pt-1">
-                  {pages.map((p) => (
-                    <div
-                      key={p.pageIndex}
-                      className="relative shrink-0 w-20 border border-slate-200 rounded-lg overflow-hidden bg-white group"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveExamPage(p.pageIndex)}
-                        title={`Xóa trang ${p.pageIndex + 1}`}
-                        className="absolute top-1 right-1 z-10 w-5 h-5 rounded-full bg-slate-900/75 text-white hover:bg-red-600 flex items-center justify-center transition-colors"
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                      <img
-                        src={p.dataUrl}
-                        alt={p.label}
-                        className="w-20 h-24 object-cover"
-                      />
-                      <div className="px-1.5 py-1 text-[10px] text-slate-600 truncate">
-                        Trang {p.pageIndex + 1}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Paste Raw Messy Text / LaTeX */}
-          <div className="lg:col-span-7 flex flex-col gap-3">
-            <label className="text-xs font-semibold text-slate-700">
-              2. Dán văn bản đề thi, mã nguồn LaTeX (\begin&#123;ex&#125;...) hoặc ảnh (Ctrl+V)
-            </label>
-            <textarea
-              value={rawText}
-              onChange={(e) => setRawText(e.target.value)}
-              onPaste={handlePasteExamImage}
-              rows={7}
-              placeholder="Dán đề Word/PDF, dán mẫu đề LaTeX (\begin{ex}...\choice...\end{ex}), hoặc nhấn Ctrl+V dán trực tiếp ảnh chụp đề thi..."
-              className="w-full rounded-xl border border-slate-300 bg-white p-3.5 text-sm text-slate-800 leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-600"
-            />
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={isParsing}
-                  onClick={handleCreateFromLatex}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-800 hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Code2 className="w-4 h-4 text-blue-700" />
-                  Tạo câu từ mẫu LaTeX
-                </button>
-                <button
-                  type="button"
-                  disabled={isParsing}
-                  onClick={handleInstantLocalParse}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Wand2 className="w-4 h-4 text-slate-700" />
-                  Tách lọc nhanh (Tức thì)
-                </button>
-                <button
-                  type="button"
-                  disabled={isParsing}
-                  onClick={handleAiParse}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Sparkles className="w-4 h-4" />
-                  {isParsing ? 'AI đang tách lọc đề...' : 'Tách câu & Cắt hình bằng AI'}
-                </button>
-              </div>
-              {questions.length > 0 && (
-                <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={appendOnParse}
-                    onChange={(e) => setAppendOnParse(e.target.checked)}
-                    className="w-3.5 h-3.5 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
-                  />
-                  <span>Thêm nối tiếp vào đề hiện tại</span>
-                </label>
-              )}
+        {/* Streamlined Full-Width LaTeX / Exam Text Input */}
+        <div className="flex flex-col gap-3">
+          <label className="text-xs font-semibold text-slate-700">
+            Dán mã nguồn LaTeX (\begin&#123;ex&#125;...\choice...\loigiai&#123;...&#125;\end&#123;ex&#125;) hoặc nội dung văn bản đề thi
+          </label>
+          <textarea
+            value={rawText}
+            onChange={(e) => setRawText(e.target.value)}
+            rows={8}
+            placeholder="Dán mã LaTeX (\begin{ex}...\choice...\end{ex}) hoặc văn bản đề thi (Câu 1... A. B. C. D.) vào đây..."
+            className="w-full rounded-xl border border-slate-300 bg-white p-3.5 font-mono-code text-xs sm:text-sm text-slate-800 leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-600"
+          />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleCreateFromLatex}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Code2 className="w-4 h-4" />
+                Tạo câu từ mã LaTeX
+              </button>
+              <button
+                type="button"
+                onClick={handleInstantLocalParse}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Wand2 className="w-4 h-4 text-slate-700" />
+                Tách lọc văn bản nhanh
+              </button>
             </div>
+            {questions.length > 0 && (
+              <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={appendOnParse}
+                  onChange={(e) => setAppendOnParse(e.target.checked)}
+                  className="w-3.5 h-3.5 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                />
+                <span>Thêm nối tiếp vào đề hiện tại</span>
+              </label>
+            )}
           </div>
         </div>
 
@@ -1598,19 +976,16 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
         </div>
 
         {/* Dedicated Answer Key Importer */}
-        <div
-          className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-4"
-          onPaste={handlePasteAnswerKeyImage}
-        >
+        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <KeyRound className="w-4 h-4 text-blue-700" />
               <div>
                 <h3 className="text-sm font-display font-bold text-slate-900">
-                  Nạp bảng đáp án cho đề này
+                  Nạp bảng đáp án nhanh cho đề này
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Dán chữ đáp án, dán trực tiếp ảnh chụp bảng đáp án (Ctrl+V) hoặc tải ảnh/PDF để tự động điền vào các câu hỏi.
+                  Dán chữ đáp án (ví dụ: 1.A 2.B · 1. Đ-S-Đ-Đ · -1,5) để tự động cập nhật đáp án cho các câu hỏi.
                 </p>
               </div>
             </div>
@@ -1645,100 +1020,23 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
-            <div className="lg:col-span-8">
-              <textarea
-                value={answerKeyText}
-                onChange={(e) => setAnswerKeyText(e.target.value)}
-                onPaste={handlePasteAnswerKeyImage}
-                rows={3}
-                placeholder="Dán chữ đáp án (1.A 2.B · 1. Đ-S-Đ-Đ · -1,5) hoặc nhấn Ctrl+V dán trực tiếp ảnh bảng đáp án vào đây..."
-                className="w-full h-full rounded-lg border border-slate-300 bg-white p-3 text-xs sm:text-sm font-mono-code text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
-            </div>
-            <div className="lg:col-span-4 flex flex-col justify-between gap-2">
-              <label
-                tabIndex={0}
-                className="flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-dashed border-slate-300 bg-white hover:border-blue-500 focus:outline-none focus:border-blue-600 cursor-pointer text-xs font-medium text-slate-700"
-              >
-                <Upload className="w-3.5 h-3.5 text-blue-700" />
-                <span>
-                  {answerKeyPages.length > 0
-                    ? `Thêm ảnh/PDF (${answerKeyPages.length} đã nạp)`
-                    : 'Tải ảnh / PDF hoặc Ctrl+V'}
-                </span>
-                <input
-                  type="file"
-                  accept="application/pdf,image/*"
-                  multiple
-                  onChange={handleUploadAnswerKeyPages}
-                  className="hidden"
-                />
-              </label>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={isParsingAnswerKey || !answerKeyText.trim()}
-                  onClick={handleApplyAnswerKeyLocal}
-                  className="flex-1 px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-100 disabled:opacity-40 whitespace-nowrap"
-                >
-                  Áp dụng nhanh
-                </button>
-                <button
-                  type="button"
-                  disabled={
-                    isParsingAnswerKey || (!answerKeyText.trim() && answerKeyPages.length === 0)
-                  }
-                  onClick={handleApplyAnswerKeyAi}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-40 whitespace-nowrap"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  {isParsingAnswerKey ? 'Đang đọc...' : 'Đọc bằng AI'}
-                </button>
-              </div>
-            </div>
+          <div className="flex flex-col sm:flex-row gap-3 items-stretch">
+            <textarea
+              value={answerKeyText}
+              onChange={(e) => setAnswerKeyText(e.target.value)}
+              rows={2}
+              placeholder="Dán bảng đáp án dạng chữ: 1.A 2.B · PHẦN II 1. Đ-S-Đ-Đ · PHẦN III 1. -1,5..."
+              className="flex-1 rounded-lg border border-slate-300 bg-white p-3 text-xs sm:text-sm font-mono-code text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+            <button
+              type="button"
+              disabled={!answerKeyText.trim()}
+              onClick={handleApplyAnswerKeyLocal}
+              className="px-4 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-40 whitespace-nowrap shrink-0"
+            >
+              Áp dụng bảng đáp án
+            </button>
           </div>
-
-          {answerKeyPages.length > 0 && (
-            <div className="space-y-2 pt-1">
-              <div className="flex items-center justify-between text-xs text-slate-600">
-                <span>Ảnh bảng đáp án đã nạp ({answerKeyPages.length} trang)</span>
-                <button
-                  type="button"
-                  onClick={() => setAnswerKeyPages([])}
-                  className="text-red-600 hover:underline font-medium"
-                >
-                  Xóa tất cả ảnh đáp án
-                </button>
-              </div>
-              <div className="flex gap-2.5 overflow-x-auto pb-1">
-                {answerKeyPages.map((p) => (
-                  <div
-                    key={p.pageIndex}
-                    className="relative shrink-0 w-20 border border-slate-200 rounded-lg overflow-hidden bg-white"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveAnswerKeyPage(p.pageIndex)}
-                      title={`Xóa ảnh đáp án ${p.pageIndex + 1}`}
-                      className="absolute top-1 right-1 z-10 w-5 h-5 rounded-full bg-slate-900/75 text-white hover:bg-red-600 flex items-center justify-center transition-colors"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                    <img
-                      src={p.dataUrl}
-                      alt={p.label}
-                      className="w-20 h-24 object-cover"
-                    />
-                    <div className="px-1.5 py-1 text-[10px] text-slate-600 truncate">
-                      Đáp án {p.pageIndex + 1}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
 
           {answerKeyStatus && (
             <div className="text-xs font-medium text-emerald-700 flex items-center gap-1.5">
@@ -1787,17 +1085,6 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {questions.length > 0 && pages.length > 0 && (
-              <button
-                type="button"
-                disabled={isCroppingFigures || isParsing}
-                onClick={handleFastAutoCropFigures}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-700 hover:bg-blue-100 disabled:opacity-50 whitespace-nowrap shrink-0"
-              >
-                <Crop className="w-3.5 h-3.5" />
-                {isCroppingFigures ? 'Đang cắt hình...' : 'Cắt hình tự động (Nhanh)'}
-              </button>
-            )}
             {questions.length > 0 && (
               <>
                 <button
@@ -1889,7 +1176,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
               Chưa có câu hỏi nào trong trình biên tập
             </div>
             <p className="text-xs text-slate-500 max-w-md mx-auto">
-              Hãy tải file PDF/ảnh đề thi hoặc dán văn bản ở trên rồi bấm Tách câu, hoặc bấm &quot;Nạp đề mẫu lộn xộn&quot; để kiểm tra khả năng tự lọc và chuẩn hóa 3 dạng câu hỏi.
+              Hãy dán mã nguồn LaTeX hoặc nạp file .tex ở phía trên rồi bấm &quot;Tạo câu từ mã LaTeX&quot;, hoặc bấm &quot;Nạp mẫu LaTeX (.tex)&quot; để xem cấu trúc chuẩn 3 phần.
             </p>
           </div>
         ) : (
@@ -1904,7 +1191,6 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
               return (
                 <div
                   key={q.id}
-                  onPaste={(e) => handlePasteQuestionImage(q.id, e)}
                   className={`border rounded-xl p-5 space-y-4 transition-colors ${
                     issues.length > 0
                       ? 'border-amber-300 bg-amber-50/20'
@@ -1966,38 +1252,6 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
 
                       <button
                         type="button"
-                        onClick={() => handlePasteQuestionImageFromClipboardApi(q.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-emerald-200 bg-emerald-50 text-xs font-medium text-emerald-800 hover:bg-emerald-100"
-                        title="Dán ảnh đang có trong clipboard vào câu này"
-                      >
-                        <ClipboardPaste className="w-3.5 h-3.5" />
-                        Dán ảnh
-                      </button>
-
-                      {(pages.length > 0 || q.imageUrl) && (
-                        <button
-                          type="button"
-                          onClick={() => setCropTargetQuestionId(q.id)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-blue-200 bg-blue-50 text-xs font-medium text-blue-700 hover:bg-blue-100"
-                        >
-                          <Crop className="w-3.5 h-3.5" />
-                          {q.imageUrl ? 'Cắt / Chỉnh ảnh' : 'Cắt hình từ đề'}
-                        </button>
-                      )}
-
-                      <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer">
-                        <ImagePlus className="w-3.5 h-3.5" />
-                        Ảnh riêng
-                        <input
-                          type="file"
-                          accept="image/*"
-                          onChange={(e) => handleUploadSingleQuestionImage(q.id, e)}
-                          className="hidden"
-                        />
-                      </label>
-
-                      <button
-                        type="button"
                         onClick={() =>
                           setExpandedExplanationIds((prev) =>
                             prev.includes(q.id)
@@ -2042,69 +1296,32 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                         updateQuestion(q.id, (cur) => ({ ...cur, stem: e.target.value }))
                       }
                       rows={2}
-                      placeholder="Nhập nội dung câu hỏi (hỗ trợ LaTeX $...$, hoặc nhấn Ctrl+V dán ảnh minh họa)..."
+                      placeholder="Nhập nội dung câu hỏi (hỗ trợ công thức LaTeX $...$)..."
                       className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                     />
                   )}
 
-                  {/* Per-Question Diagram Preview + Direct Clipboard Image Paste Zone */}
-                  {q.imageUrl ? (
-                    <div className="flex flex-wrap items-start justify-between gap-4 p-3 rounded-lg bg-slate-50 border border-slate-200">
-                      <div className="flex items-start gap-4">
-                        <img
-                          src={q.imageUrl}
-                          alt={`Hình câu ${q.order}`}
-                          className="max-h-44 rounded border border-slate-200 bg-white object-contain"
-                        />
-                        <div className="space-y-2">
-                          <div
-                            tabIndex={0}
-                            onPaste={(e) => handlePasteQuestionImage(q.id, e)}
-                            className="px-3 py-1.5 rounded-md border border-dashed border-slate-300 bg-white text-xs text-slate-600 cursor-pointer focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
-                          >
-                            Click vào đây &amp; nhấn Ctrl+V để thay bằng ảnh khác
-                          </div>
-                          <div className="flex flex-wrap items-center gap-3">
-                            <button
-                              type="button"
-                              onClick={() => setCropTargetQuestionId(q.id)}
-                              className="text-xs font-semibold text-blue-700 hover:underline"
-                            >
-                              Cắt / Chỉnh lại ảnh này
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                updateQuestion(q.id, (cur) => ({
-                                  ...cur,
-                                  imageUrl: undefined,
-                                  figureBox: undefined,
-                                  figurePageIndex: undefined,
-                                }))
-                              }
-                              className="text-xs font-medium text-red-600 hover:underline"
-                            >
-                              Gỡ hình
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    <div
-                      tabIndex={0}
-                      onPaste={(e) => handlePasteQuestionImage(q.id, e)}
-                      className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border border-dashed border-slate-300 bg-slate-50/70 text-xs text-slate-600 cursor-pointer hover:border-blue-400 focus:outline-none focus:border-blue-600 focus:bg-blue-50/30 transition-colors"
-                    >
-                      <span className="flex items-center gap-2">
-                        <ClipboardPaste className="w-3.5 h-3.5 text-slate-500" />
-                        <span>
-                          Click vào ô này rồi nhấn <strong>Ctrl+V</strong> để dán ảnh trực tiếp cho Câu {q.order}
-                        </span>
-                      </span>
-                      {q.qualityWarning && (
-                        <span className="text-amber-700 font-medium">{q.qualityWarning}</span>
-                      )}
+                  {q.imageUrl && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg bg-slate-50 border border-slate-200">
+                      <img
+                        src={q.imageUrl}
+                        alt={`Hình câu ${q.order}`}
+                        className="max-h-40 rounded border border-slate-200 bg-white object-contain"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateQuestion(q.id, (cur) => ({
+                            ...cur,
+                            imageUrl: undefined,
+                            figureBox: undefined,
+                            figurePageIndex: undefined,
+                          }))
+                        }
+                        className="text-xs font-medium text-red-600 hover:underline"
+                      >
+                        Gỡ hình
+                      </button>
                     </div>
                   )}
 
@@ -2411,62 +1628,6 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
           </div>
         </div>
       </section>
-
-      {/* Interactive Figure Crop Modal (supports both uploaded pages & cropping a question's own pasted image) */}
-      {cropTargetQuestionId && (() => {
-        const targetQ = questions.find((item) => item.id === cropTargetQuestionId);
-        if (!targetQ) return null;
-        const ownPage: UploadedExamPage[] = targetQ.imageUrl
-          ? [
-              {
-                pageIndex: 0,
-                label: `Ảnh hiện tại · Câu ${targetQ.order}`,
-                dataUrl: targetQ.imageUrl,
-                base64: targetQ.imageUrl.split(',')[1] || '',
-                mimeType: 'image/jpeg',
-                width: 840,
-                height: 840,
-              },
-            ]
-          : [];
-
-        const useOwnFirst = Boolean(targetQ.imageUrl && !targetQ.figureBox);
-        const modalPages: UploadedExamPage[] = useOwnFirst
-          ? [
-              ...ownPage,
-              ...pages.map((p, idx) => ({ ...p, pageIndex: idx + 1 })),
-            ]
-          : pages.length > 0
-            ? pages
-            : ownPage;
-
-        if (modalPages.length === 0) return null;
-
-        return (
-          <FigureCropModal
-            pages={modalPages}
-            initialPageIndex={useOwnFirst ? 0 : (targetQ.figurePageIndex ?? 0)}
-            initialBox={useOwnFirst ? undefined : targetQ.figureBox}
-            onClose={() => setCropTargetQuestionId(null)}
-            onCropConfirm={(croppedUrl, pageIdx, box) => {
-              const isFromPages = !(useOwnFirst && pageIdx === 0) && pages.length > 0;
-              const resolvedPageIdx = isFromPages
-                ? useOwnFirst
-                  ? pageIdx - 1
-                  : pageIdx
-                : undefined;
-              updateQuestion(cropTargetQuestionId, (q) => ({
-                ...q,
-                imageUrl: croppedUrl,
-                figurePageIndex: resolvedPageIdx,
-                figureBox: isFromPages ? box : undefined,
-                qualityWarning: undefined,
-              }));
-              setCropTargetQuestionId(null);
-            }}
-          />
-        );
-      })()}
 
       {pdfModalConfig.open && questions.length > 0 && (
         <ExamPdfPrintModal
