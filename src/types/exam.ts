@@ -35,6 +35,7 @@ export interface ExamQuestion {
   statements: TrueFalseStatement[];
   shortAnswer?: string;
   explanation?: string;
+  explanationImageUrl?: string;
   points: number;
   topic?: string;
   sourceBankId?: string;
@@ -234,6 +235,7 @@ export interface WrongQuestionRecord {
   statements: TrueFalseStatement[];
   shortAnswer?: string;
   explanation?: string;
+  explanationImageUrl?: string;
   topic?: string;
   mastered: boolean;
   reviewCount: number;
@@ -278,6 +280,7 @@ export interface BankQuestionRecord {
   statements: TrueFalseStatement[];
   shortAnswer?: string;
   explanation?: string;
+  explanationImageUrl?: string;
   topic: string;
   sourceNote?: string;
   usedInExamIds?: string[];

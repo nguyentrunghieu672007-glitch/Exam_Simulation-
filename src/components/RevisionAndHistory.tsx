@@ -249,14 +249,24 @@ export const RevisionBankView: React.FC<RevisionBankProps> = ({
                       )}
                     </div>
 
-                    {item.explanation && item.explanation.trim() && (
-                      <div className="bg-blue-50/40 border border-blue-200 rounded-lg px-4 py-3.5 space-y-1.5">
+                    {(item.explanation?.trim() || item.explanationImageUrl) && (
+                      <div className="bg-blue-50/40 border border-blue-200 rounded-lg px-4 py-3.5 space-y-2">
                         <div className="text-xs font-semibold text-blue-800">
                           Lời giải chi tiết
                         </div>
-                        <div className="text-sm leading-relaxed text-slate-800">
-                          <MathText text={item.explanation} />
-                        </div>
+                        {item.explanation?.trim() && (
+                          <div className="text-sm leading-relaxed text-slate-800">
+                            <MathText text={item.explanation} />
+                          </div>
+                        )}
+                        {item.explanationImageUrl && (
+                          <img
+                            src={item.explanationImageUrl}
+                            alt={`Ảnh lời giải Câu ${item.questionOrder}`}
+                            referrerPolicy="no-referrer"
+                            className="max-h-60 w-auto max-w-full rounded-lg border border-slate-200 bg-white object-contain"
+                          />
+                        )}
                       </div>
                     )}
                   </div>

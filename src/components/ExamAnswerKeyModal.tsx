@@ -271,6 +271,16 @@ export const ExamAnswerKeyModal: React.FC<ExamAnswerKeyModalProps> = ({
 
               <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 text-sm text-slate-800 space-y-2">
                 <MathText text={selectedQuestion.stem || '(Chưa có nội dung đề bài)'} />
+                {selectedQuestion.imageUrl && (
+                  <div>
+                    <img
+                      src={selectedQuestion.imageUrl}
+                      alt={`Hình minh họa Câu ${selectedQuestion.order}`}
+                      referrerPolicy="no-referrer"
+                      className="max-h-48 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
+                    />
+                  </div>
+                )}
                 {selectedQuestion.type === 'mcq' && selectedQuestion.options.length > 0 && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-2 border-t border-slate-200/70 text-xs">
                     {selectedQuestion.options.map((opt) => {
@@ -314,10 +324,22 @@ export const ExamAnswerKeyModal: React.FC<ExamAnswerKeyModalProps> = ({
                       ))}
                     </div>
                   )}
-                {selectedQuestion.explanation?.trim() && (
-                  <div className="pt-2 border-t border-slate-200/70 text-xs text-slate-700">
-                    <span className="font-semibold text-blue-800">Lời giải: </span>
-                    <MathText text={selectedQuestion.explanation} />
+                {(selectedQuestion.explanation?.trim() || selectedQuestion.explanationImageUrl) && (
+                  <div className="pt-2 border-t border-slate-200/70 text-xs text-slate-700 space-y-2">
+                    <div>
+                      <span className="font-semibold text-blue-800">Lời giải: </span>
+                      {selectedQuestion.explanation?.trim() && (
+                        <MathText text={selectedQuestion.explanation} />
+                      )}
+                    </div>
+                    {selectedQuestion.explanationImageUrl && (
+                      <img
+                        src={selectedQuestion.explanationImageUrl}
+                        alt={`Ảnh lời giải Câu ${selectedQuestion.order}`}
+                        referrerPolicy="no-referrer"
+                        className="max-h-48 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
+                      />
+                    )}
                   </div>
                 )}
               </div>

@@ -277,6 +277,9 @@ export async function saveExamWithQuestions(params: {
         if (q.explanation && q.explanation.trim()) {
           payload.explanation = q.explanation.trim().slice(0, 4000);
         }
+        if (q.explanationImageUrl && q.explanationImageUrl.length <= 350000) {
+          payload.explanationImageUrl = q.explanationImageUrl;
+        }
         if (q.topic) {
           payload.topic = q.topic.slice(0, 120);
         }
@@ -407,6 +410,9 @@ export async function recordExamAttemptAndMistakes(params: {
         if (q.correctOption) payload.correctOption = q.correctOption.slice(0, 4);
         if (q.shortAnswer) payload.shortAnswer = q.shortAnswer.slice(0, 12);
         if (q.explanation) payload.explanation = q.explanation.slice(0, 4000);
+        if (q.explanationImageUrl && q.explanationImageUrl.length <= 350000) {
+          payload.explanationImageUrl = q.explanationImageUrl;
+        }
         if (q.topic) payload.topic = q.topic.slice(0, 120);
         batch.set(itemRef, payload);
       }
@@ -1094,6 +1100,9 @@ export async function assignExamToClass(params: {
         if (q.correctOption) payload.correctOption = q.correctOption.slice(0, 4);
         if (q.shortAnswer) payload.shortAnswer = q.shortAnswer.slice(0, 12);
         if (q.explanation && q.explanation.trim()) payload.explanation = q.explanation.trim().slice(0, 4000);
+        if (q.explanationImageUrl && q.explanationImageUrl.length <= 350000) {
+          payload.explanationImageUrl = q.explanationImageUrl;
+        }
         if (q.topic) payload.topic = q.topic.slice(0, 120);
         batch.set(qRef, payload);
       }
@@ -1395,6 +1404,9 @@ export async function syncAndRegradeExamAssignmentsAndSubmissions(params: {
           if (q.explanation && q.explanation.trim()) {
             payload.explanation = q.explanation.trim().slice(0, 4000);
           }
+          if (q.explanationImageUrl && q.explanationImageUrl.length <= 350000) {
+            payload.explanationImageUrl = q.explanationImageUrl;
+          }
           if (q.topic) payload.topic = q.topic.slice(0, 120);
           batch.set(qRef, payload);
         }
@@ -1585,6 +1597,9 @@ export async function saveBankQuestions(
         if (item.explanation?.trim()) {
           payload.explanation = item.explanation.trim().slice(0, 4000);
         }
+        if (item.explanationImageUrl && item.explanationImageUrl.length <= 350000) {
+          payload.explanationImageUrl = item.explanationImageUrl;
+        }
         if (item.sourceNote?.trim()) {
           payload.sourceNote = item.sourceNote.trim().slice(0, 200);
         }
@@ -1606,6 +1621,7 @@ export async function saveBankQuestions(
           statements,
           shortAnswer: payload.shortAnswer as string | undefined,
           explanation: payload.explanation as string | undefined,
+          explanationImageUrl: payload.explanationImageUrl as string | undefined,
           topic,
           sourceNote: payload.sourceNote as string | undefined,
           usedInExamIds: (payload.usedInExamIds as string[]) || [],
@@ -1635,6 +1651,7 @@ export async function updateBankQuestion(
       | 'statements'
       | 'shortAnswer'
       | 'explanation'
+      | 'explanationImageUrl'
       | 'topic'
       | 'sourceNote'
       | 'usedInExamIds'
@@ -1678,6 +1695,12 @@ export async function updateBankQuestion(
     }
     if (patch.explanation !== undefined) {
       updatePayload.explanation = (patch.explanation || '').trim().slice(0, 4000);
+    }
+    if (patch.explanationImageUrl !== undefined) {
+      updatePayload.explanationImageUrl =
+        patch.explanationImageUrl && patch.explanationImageUrl.length <= 350000
+          ? patch.explanationImageUrl
+          : '';
     }
     if (patch.topic !== undefined) {
       updatePayload.topic =

@@ -11,7 +11,6 @@ import {
   Eye,
   FileText,
   Filter,
-  ImagePlus,
   KeyRound,
   Layers,
   ListChecks,
@@ -23,7 +22,6 @@ import {
   Tag,
   Trash2,
   Upload,
-  X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { isUserAdmin } from '../firebase';
@@ -61,6 +59,7 @@ import {
 } from './ExamAnswerKeyModal';
 import { ExamPdfPrintModal } from './ExamPdfPrintModal';
 import { MathText } from './MathText';
+import { extractPastedImageFile, PasteImageField } from './PasteImageField';
 
 interface AdminExamStudioProps {
   user: User | null;
@@ -299,6 +298,20 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     }
   };
 
+  const handleAttachExplanationImage = async (qId: string, file: File) => {
+    if (!file.type.startsWith('image/')) {
+      setErrorMsg('Vui lòng chọn tệp hình ảnh hợp lệ (PNG, JPG, WEBP...).');
+      return;
+    }
+    setErrorMsg(null);
+    try {
+      const compressed = await compressQuestionImage(file);
+      updateQuestion(qId, (cur) => ({ ...cur, explanationImageUrl: compressed }));
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể chèn ảnh cho lời giải.');
+    }
+  };
+
   const handleUploadLatexFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
@@ -521,7 +534,8 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
   );
 
   const solvedCount = useMemo(
-    () => questions.filter((q) => Boolean(q.explanation?.trim())).length,
+    () =>
+      questions.filter((q) => Boolean(q.explanation?.trim() || q.explanationImageUrl)).length,
     [questions],
   );
 
@@ -1317,7 +1331,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                 Điều hướng &amp; đáp án:
               </span>
               {filteredQuestions.map((q) => {
-                const hasSol = Boolean(q.explanation?.trim());
+                const hasSol = Boolean(q.explanation?.trim() || q.explanationImageUrl);
                 const hasIssue = getQuestionIssues(q).length > 0;
                 const compactAns = formatCompactAnswerKey(q, true);
                 return (
@@ -1394,29 +1408,34 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                     ) : (
                       <span className="text-slate-400 italic">Chưa nhập nội dung đề bài</span>
                     )}
-                    {q.imageUrl && (
-                      <div className="pt-2 border-t border-slate-200/70">
-                        <img
-                          src={q.imageUrl}
-                          alt={`Hình minh họa Câu ${q.order}`}
-                          className="max-h-52 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
-                        />
-                      </div>
-                    )}
                   </div>
+
+                  <PasteImageField
+                    label="Ảnh câu hỏi (nếu có)"
+                    value={q.imageUrl}
+                    compact
+                    onError={(msg) => setErrorMsg(msg)}
+                    onChange={(url) =>
+                      updateQuestion(q.id, (cur) => ({ ...cur, imageUrl: url }))
+                    }
+                  />
                 </div>
 
-                {/* Right: Per-Question LaTeX Solution Input + Live KaTeX Preview */}
+                {/* Right: Per-Question LaTeX Solution Input + Paste Image + Live KaTeX Preview */}
                 <div className="lg:col-span-7 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="text-xs font-semibold text-slate-800">
                       Lời giải toán theo form LaTeX — Câu {q.order}
                     </label>
-                    {q.explanation?.trim() && (
+                    {(q.explanation?.trim() || q.explanationImageUrl) && (
                       <button
                         type="button"
                         onClick={() =>
-                          updateQuestion(q.id, (cur) => ({ ...cur, explanation: '' }))
+                          updateQuestion(q.id, (cur) => ({
+                            ...cur,
+                            explanation: '',
+                            explanationImageUrl: '',
+                          }))
                         }
                         className="text-xs font-medium text-slate-500 hover:text-red-600"
                       >
@@ -1447,21 +1466,49 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                         explanation: e.target.value,
                       }))
                     }
+                    onPaste={(e) => {
+                      const file = extractPastedImageFile(e);
+                      if (file) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        void handleAttachExplanationImage(q.id, file);
+                      }
+                    }}
                     rows={4}
-                    placeholder={`Nhập lời giải LaTeX cho Câu ${q.order}. Ví dụ: Ta có $y' = 3x^2 - 3 = 0 \\Leftrightarrow x = \\pm 1$...`}
+                    placeholder={`Nhập lời giải LaTeX cho Câu ${q.order} hoặc nhấn Ctrl+V để dán ảnh lời giải...`}
                     className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white font-mono-code text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
 
-                  <div className="p-3.5 rounded-lg bg-slate-50/70 border border-slate-200 text-xs sm:text-sm text-slate-900 min-h-[68px]">
-                    <div className="text-[11px] font-medium text-slate-500 mb-1.5">
+                  <PasteImageField
+                    label="Ảnh đáp án / lời giải chi tiết (nếu có)"
+                    value={q.explanationImageUrl}
+                    compact
+                    onError={(msg) => setErrorMsg(msg)}
+                    onChange={(url) =>
+                      updateQuestion(q.id, (cur) => ({
+                        ...cur,
+                        explanationImageUrl: url,
+                      }))
+                    }
+                  />
+
+                  <div className="p-3.5 rounded-lg bg-slate-50/70 border border-slate-200 text-xs sm:text-sm text-slate-900 min-h-[68px] space-y-2">
+                    <div className="text-[11px] font-medium text-slate-500">
                       Xem trước hiển thị toán học:
                     </div>
                     {q.explanation?.trim() ? (
                       <MathText text={q.explanation} />
-                    ) : (
+                    ) : !q.explanationImageUrl ? (
                       <span className="text-slate-400 italic">
                         Công thức Toán sẽ hiển thị trực tiếp tại đây khi bạn nhập mã LaTeX ở trên.
                       </span>
+                    ) : null}
+                    {q.explanationImageUrl && (
+                      <img
+                        src={q.explanationImageUrl}
+                        alt={`Ảnh lời giải Câu ${q.order}`}
+                        className="max-h-48 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
+                      />
                     )}
                   </div>
                 </div>
@@ -1476,24 +1523,18 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
               const isSelected = selectedIds.includes(q.id);
               const showMathPreview = previewMathIds.includes(q.id);
               const showExplanation =
-                expandedExplanationIds.includes(q.id) || Boolean(q.explanation?.trim());
+                expandedExplanationIds.includes(q.id) ||
+                Boolean(q.explanation?.trim() || q.explanationImageUrl);
 
               return (
                 <article
                   key={q.id}
                   id={`studio-question-${q.id}`}
                   onPaste={(e) => {
-                    const items = e.clipboardData?.items;
-                    if (!items) return;
-                    for (const item of Array.from(items)) {
-                      if (item.type.startsWith('image/')) {
-                        const file = item.getAsFile();
-                        if (file) {
-                          e.preventDefault();
-                          void handleAttachQuestionImage(q.id, file);
-                          break;
-                        }
-                      }
+                    const file = extractPastedImageFile(e);
+                    if (file) {
+                      e.preventDefault();
+                      void handleAttachQuestionImage(q.id, file);
                     }
                   }}
                   className={`border rounded-xl p-5 sm:p-6 space-y-4 transition-colors ${
@@ -1566,21 +1607,6 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer transition-colors whitespace-nowrap shrink-0">
-                        <ImagePlus className="w-3.5 h-3.5 text-blue-700" />
-                        <span>{q.imageUrl ? 'Đổi ảnh' : 'Chèn ảnh'}</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            if (f) void handleAttachQuestionImage(q.id, f);
-                            e.target.value = '';
-                          }}
-                          className="hidden"
-                        />
-                      </label>
-
                       <button
                         type="button"
                         onClick={() =>
@@ -1605,13 +1631,15 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                           )
                         }
                         className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                          q.explanation?.trim()
+                          q.explanation?.trim() || q.explanationImageUrl
                             ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                             : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                         }`}
                       >
                         <BookOpen className="w-3.5 h-3.5" />
-                        {q.explanation?.trim() ? 'Đã có lời giải LaTeX' : 'Gắn lời giải LaTeX'}
+                        {q.explanation?.trim() || q.explanationImageUrl
+                          ? 'Đã có lời giải'
+                          : 'Gắn lời giải & ảnh'}
                       </button>
 
                       <button
@@ -1640,50 +1668,30 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                       onChange={(e) =>
                         updateQuestion(q.id, (cur) => ({ ...cur, stem: e.target.value }))
                       }
+                      onPaste={(e) => {
+                        const file = extractPastedImageFile(e);
+                        if (file) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          void handleAttachQuestionImage(q.id, file);
+                        }
+                      }}
                       rows={2}
                       placeholder="Nhập nội dung câu hỏi (hỗ trợ công thức LaTeX $...$ và dán trực tiếp ảnh Ctrl+V)..."
                       className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 font-mono-code text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                     />
                   )}
 
-                  {/* Attached Question Image Preview & Controls */}
-                  {q.imageUrl && (
-                    <div className="flex flex-col sm:flex-row sm:items-start gap-4 p-3.5 rounded-lg border border-slate-200 bg-slate-50/60">
-                      <div className="bg-white border border-slate-200 rounded-md p-2 max-w-sm">
-                        <img
-                          src={q.imageUrl}
-                          alt={`Hình minh họa Câu ${q.order}`}
-                          className="max-h-52 w-auto max-w-full object-contain mx-auto"
-                        />
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer transition-colors whitespace-nowrap shrink-0">
-                          <ImagePlus className="w-3.5 h-3.5 text-blue-700" />
-                          <span>Thay ảnh khác</span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            onChange={(e) => {
-                              const f = e.target.files?.[0];
-                              if (f) void handleAttachQuestionImage(q.id, f);
-                              e.target.value = '';
-                            }}
-                            className="hidden"
-                          />
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateQuestion(q.id, (cur) => ({ ...cur, imageUrl: '' }))
-                          }
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md border border-red-200 bg-white text-xs font-semibold text-red-600 hover:bg-red-50 transition-colors whitespace-nowrap shrink-0"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                          <span>Xóa ảnh</span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
+                  {/* Question Image Paste & Preview */}
+                  <PasteImageField
+                    label={`Ảnh minh họa câu hỏi ${q.order} (nếu có)`}
+                    value={q.imageUrl}
+                    compact
+                    onError={(msg) => setErrorMsg(msg)}
+                    onChange={(url) =>
+                      updateQuestion(q.id, (cur) => ({ ...cur, imageUrl: url }))
+                    }
+                  />
 
                   {/* Type-specific strict form editor */}
                   {q.type === 'mcq' && (
@@ -1856,7 +1864,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                     </div>
                   )}
 
-                  {/* Per-Question LaTeX Solution Section (Clean Hairline Separator, No Nested Box Clutter) */}
+                  {/* Per-Question LaTeX Solution & Image Section */}
                   {showExplanation && (
                     <div className="pt-4 border-t border-slate-100 space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1864,11 +1872,15 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                           <BookOpen className="w-3.5 h-3.5 text-blue-700" />
                           <span>Lời giải chi tiết theo form LaTeX — Câu {q.order}</span>
                         </div>
-                        {q.explanation?.trim() && (
+                        {(q.explanation?.trim() || q.explanationImageUrl) && (
                           <button
                             type="button"
                             onClick={() =>
-                              updateQuestion(q.id, (cur) => ({ ...cur, explanation: '' }))
+                              updateQuestion(q.id, (cur) => ({
+                                ...cur,
+                                explanation: '',
+                                explanationImageUrl: '',
+                              }))
                             }
                             className="text-xs font-medium text-slate-500 hover:text-red-600"
                           >
@@ -1900,24 +1912,52 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                               explanation: e.target.value,
                             }))
                           }
+                          onPaste={(e) => {
+                            const file = extractPastedImageFile(e);
+                            if (file) {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              void handleAttachExplanationImage(q.id, file);
+                            }
+                          }}
                           rows={3}
-                          placeholder="Nhập lời giải chi tiết bằng LaTeX. Ví dụ: Ta có $y' = 3x^2 - 3 = 0 \\Leftrightarrow x = \\pm 1$..."
+                          placeholder="Nhập lời giải chi tiết bằng LaTeX hoặc nhấn Ctrl+V để dán ảnh lời giải..."
                           className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white font-mono-code text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
                         />
 
-                        <div className="p-3 rounded-lg bg-slate-50/70 border border-slate-200 text-xs sm:text-sm text-slate-800 min-h-[84px]">
-                          <div className="text-[11px] font-medium text-slate-500 mb-1">
+                        <div className="p-3 rounded-lg bg-slate-50/70 border border-slate-200 text-xs sm:text-sm text-slate-800 min-h-[84px] space-y-2">
+                          <div className="text-[11px] font-medium text-slate-500">
                             Xem trước hiển thị công thức:
                           </div>
                           {q.explanation?.trim() ? (
                             <MathText text={q.explanation} />
-                          ) : (
+                          ) : !q.explanationImageUrl ? (
                             <span className="text-slate-400 italic">
                               Nhập mã LaTeX ở bên trái để xem trước công thức hiển thị cho học sinh.
                             </span>
+                          ) : null}
+                          {q.explanationImageUrl && (
+                            <img
+                              src={q.explanationImageUrl}
+                              alt={`Ảnh lời giải Câu ${q.order}`}
+                              className="max-h-40 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
+                            />
                           )}
                         </div>
                       </div>
+
+                      <PasteImageField
+                        label="Ảnh đáp án / lời giải chi tiết (nếu có)"
+                        value={q.explanationImageUrl}
+                        compact
+                        onError={(msg) => setErrorMsg(msg)}
+                        onChange={(url) =>
+                          updateQuestion(q.id, (cur) => ({
+                            ...cur,
+                            explanationImageUrl: url,
+                          }))
+                        }
+                      />
                     </div>
                   )}
                 </article>

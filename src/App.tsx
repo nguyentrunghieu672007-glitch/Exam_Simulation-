@@ -260,6 +260,7 @@ function MainApp() {
           statements: q.statements,
           shortAnswer: q.shortAnswer,
           explanation: q.explanation,
+          explanationImageUrl: q.explanationImageUrl,
           topic: q.topic,
           mastered: false,
           reviewCount: 0,
@@ -323,6 +324,7 @@ function MainApp() {
       statements: item.statements,
       shortAnswer: item.shortAnswer,
       explanation: item.explanation,
+      explanationImageUrl: item.explanationImageUrl,
       topic: item.topic,
       points: item.type === 'true_false' ? 1.0 : item.type === 'short_answer' ? 0.5 : 0.25,
     }));

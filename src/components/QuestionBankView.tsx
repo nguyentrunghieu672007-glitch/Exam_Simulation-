@@ -10,7 +10,6 @@ import {
   CircleDashed,
   Code2,
   FilePlus2,
-  ImagePlus,
   Layers,
   MapPin,
   Pencil,
@@ -46,6 +45,7 @@ import {
   parseLatexExamLocal,
 } from '../utils/examParser';
 import { MathText } from './MathText';
+import { extractPastedImageFile, PasteImageField } from './PasteImageField';
 
 interface QuestionBankViewProps {
   exams: Exam[];
@@ -84,12 +84,24 @@ interface DraftBankQuestion {
   statements: Array<{ id: 'a' | 'b' | 'c' | 'd'; text: string; isTrue: boolean }>;
   shortAnswer: string;
   explanation: string;
+  explanationImageUrl?: string;
   topic: string;
   sourceNote: string;
 }
 
 const CORE_MATH_TAGS = ['Hàm số', 'Oxyz', 'Tích phân', 'Xác suất'] as const;
 const PAGE_SIZE = 30;
+
+const BANK_LATEX_SNIPPETS: Array<{ label: string; snippet: string }> = [
+  { label: '$...$', snippet: '$ $' },
+  { label: '$$...$$', snippet: '\n$$\n\n$$' },
+  { label: 'Phân số', snippet: '\\dfrac{a}{b}' },
+  { label: 'Căn', snippet: '\\sqrt{}' },
+  { label: 'Tích phân', snippet: '\\int_{a}^{b} f(x)\\,dx' },
+  { label: '⇔', snippet: '\\Leftrightarrow ' },
+  { label: '⇒', snippet: '\\Rightarrow ' },
+  { label: 'ℝ', snippet: '\\mathbb{R}' },
+];
 
 const SAMPLE_STANDALONE_LATEX = `\\begin{ex}
 Tìm giá trị cực đại của hàm số $y = x^3 - 3x + 2$.
@@ -140,6 +152,7 @@ function createEmptyDraft(type: QuestionType = 'mcq'): DraftBankQuestion {
     ],
     shortAnswer: '',
     explanation: '',
+    explanationImageUrl: '',
     topic: 'Hàm số',
     sourceNote: '',
   };
@@ -304,6 +317,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
         statements: rec.statements || [],
         shortAnswer: rec.shortAnswer || '',
         explanation: rec.explanation || '',
+        explanationImageUrl: rec.explanationImageUrl,
         points: rec.part === 'II' ? 1.0 : rec.part === 'III' ? 0.5 : 0.25,
         topic: rec.topic,
         sourceBankId: rec.id,
@@ -409,7 +423,13 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
         return false;
       }
       if (selectedType !== 'all' && item.question.type !== selectedType) return false;
-      if (onlyWithSolution && !item.question.explanation?.trim()) return false;
+      if (
+        onlyWithSolution &&
+        !item.question.explanation?.trim() &&
+        !item.question.explanationImageUrl
+      ) {
+        return false;
+      }
       if (q) {
         const inStem = item.question.stem.toLowerCase().includes(q);
         const inTopic = item.topicTag.toLowerCase().includes(q);
@@ -454,7 +474,10 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
   );
 
   const solvedTotal = useMemo(
-    () => allItems.filter((i) => Boolean(i.question.explanation?.trim())).length,
+    () =>
+      allItems.filter((i) =>
+        Boolean(i.question.explanation?.trim() || i.question.explanationImageUrl),
+      ).length,
     [allItems],
   );
 
@@ -562,6 +585,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
         statements,
         shortAnswer: qType === 'short_answer' ? (pq.shortAnswer || '').slice(0, 4) : '',
         explanation,
+        explanationImageUrl: '',
         topic,
         sourceNote: batchSourceNote.trim(),
       };
@@ -651,6 +675,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
         statements: d.type === 'true_false' ? d.statements : [],
         shortAnswer: d.type === 'short_answer' ? d.shortAnswer.trim() : '',
         explanation: d.explanation.trim(),
+        explanationImageUrl: d.explanationImageUrl || undefined,
         topic: d.topic || 'Chuyên đề khác',
         sourceNote: (d.sourceNote || batchSourceNote).trim() || undefined,
         usedInExamIds: [],
@@ -962,28 +987,6 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                         </div>
 
                         <div className="flex items-center gap-2">
-                          <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer">
-                            <ImagePlus className="w-3.5 h-3.5 text-blue-700" />
-                            <span>{draft.imageUrl ? 'Đổi ảnh' : 'Chèn ảnh'}</span>
-                            <input
-                              type="file"
-                              accept="image/*"
-                              onChange={(e) => {
-                                const f = e.target.files?.[0];
-                                if (f) {
-                                  void handleAttachDraftImage(f, (url) =>
-                                    setDraftBatch((prev) =>
-                                      prev.map((d) =>
-                                        d.tempId === draft.tempId ? { ...d, imageUrl: url } : d,
-                                      ),
-                                    ),
-                                  );
-                                }
-                                e.target.value = '';
-                              }}
-                              className="hidden"
-                            />
-                          </label>
                           <button
                             type="button"
                             onClick={() =>
@@ -997,111 +1000,255 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                         </div>
                       </div>
 
-                      <div className="text-sm text-slate-900 bg-white border border-slate-200 rounded-lg p-3">
+                      <div className="text-sm text-slate-900 bg-white border border-slate-200 rounded-lg p-3 space-y-2.5">
                         <MathText text={draft.stem} />
+
+                        {draft.type === 'mcq' && draft.options.some((o) => o.text.trim()) && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-slate-100 text-xs">
+                            {draft.options.map((opt) => (
+                              <div
+                                key={opt.key}
+                                className={`flex items-start gap-1.5 px-2.5 py-1.5 rounded border ${
+                                  draft.correctOption === opt.key
+                                    ? 'border-emerald-300 bg-emerald-50/60 text-emerald-950'
+                                    : 'border-slate-200 bg-slate-50/50 text-slate-700'
+                                }`}
+                              >
+                                <span className="font-bold shrink-0">{opt.key}.</span>
+                                <div className="min-w-0 flex-1">
+                                  <MathText text={opt.text || '—'} />
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {draft.type === 'true_false' && draft.statements.some((s) => s.text.trim()) && (
+                          <div className="space-y-1 pt-2 border-t border-slate-100 text-xs">
+                            {draft.statements.map((st) => (
+                              <div
+                                key={st.id}
+                                className="flex items-start gap-2 px-2.5 py-1.5 rounded border border-slate-200 bg-slate-50/50 text-slate-700"
+                              >
+                                <span className="font-mono-code font-bold text-blue-700 shrink-0">
+                                  {st.id})
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <MathText text={st.text || '—'} />
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
 
-                      {draft.imageUrl && (
-                        <div className="flex items-start gap-3">
-                          <img
-                            src={draft.imageUrl}
-                            alt={`Ảnh câu mới ${idx + 1}`}
-                            className="max-h-36 rounded border border-slate-200 bg-white object-contain"
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setDraftBatch((prev) =>
-                                prev.map((d) =>
-                                  d.tempId === draft.tempId ? { ...d, imageUrl: '' } : d,
-                                ),
-                              )
-                            }
-                            className="text-xs font-medium text-red-600 hover:underline"
-                          >
-                            Xóa ảnh
-                          </button>
-                        </div>
-                      )}
+                      <PasteImageField
+                        label="Ảnh câu hỏi (nếu có)"
+                        value={draft.imageUrl}
+                        compact
+                        onError={(msg) => setUploadError(msg)}
+                        onChange={(url) =>
+                          setDraftBatch((prev) =>
+                            prev.map((d) =>
+                              d.tempId === draft.tempId ? { ...d, imageUrl: url } : d,
+                            ),
+                          )
+                        }
+                      />
 
-                      {draft.type === 'mcq' && (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-xs font-semibold text-slate-600">Đáp án đúng:</span>
-                          {(['A', 'B', 'C', 'D'] as const).map((k) => (
-                            <button
-                              key={k}
-                              type="button"
-                              onClick={() =>
-                                setDraftBatch((prev) =>
-                                  prev.map((d) =>
-                                    d.tempId === draft.tempId ? { ...d, correctOption: k } : d,
-                                  ),
-                                )
-                              }
-                              className={`px-3 py-1 rounded-md text-xs font-bold border transition-colors ${
-                                draft.correctOption === k
-                                  ? 'bg-emerald-600 border-emerald-600 text-white'
-                                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
-                              }`}
-                            >
-                              {k}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-
-                      {draft.type === 'true_false' && (
+                      {/* Answer & Detailed LaTeX Solution Block */}
+                      <div className="pt-3 border-t border-slate-200/80 space-y-3">
                         <div className="flex flex-wrap items-center gap-3">
-                          {draft.statements.map((st) => (
-                            <button
-                              key={st.id}
-                              type="button"
-                              onClick={() =>
+                          {draft.type === 'mcq' && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-xs font-semibold text-slate-700">
+                                Đáp án đúng:
+                              </span>
+                              {(['A', 'B', 'C', 'D'] as const).map((k) => (
+                                <button
+                                  key={k}
+                                  type="button"
+                                  onClick={() =>
+                                    setDraftBatch((prev) =>
+                                      prev.map((d) =>
+                                        d.tempId === draft.tempId ? { ...d, correctOption: k } : d,
+                                      ),
+                                    )
+                                  }
+                                  className={`px-3 py-1 rounded-md text-xs font-bold border transition-colors ${
+                                    draft.correctOption === k
+                                      ? 'bg-emerald-600 border-emerald-600 text-white'
+                                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  {k}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
+                          {draft.type === 'true_false' && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-xs font-semibold text-slate-700">
+                                Đáp án Đúng/Sai:
+                              </span>
+                              {draft.statements.map((st) => (
+                                <button
+                                  key={st.id}
+                                  type="button"
+                                  onClick={() =>
+                                    setDraftBatch((prev) =>
+                                      prev.map((d) =>
+                                        d.tempId === draft.tempId
+                                          ? {
+                                              ...d,
+                                              statements: d.statements.map((s) =>
+                                                s.id === st.id ? { ...s, isTrue: !s.isTrue } : s,
+                                              ),
+                                            }
+                                          : d,
+                                      ),
+                                    )
+                                  }
+                                  className={`px-2.5 py-1 rounded border text-xs font-mono-code font-semibold ${
+                                    st.isTrue
+                                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                                      : 'border-slate-300 bg-white text-slate-700'
+                                  }`}
+                                >
+                                  {st.id}) {st.isTrue ? 'Đúng' : 'Sai'}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
+                          {draft.type === 'short_answer' && (
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-semibold text-slate-700">
+                                Đáp án trả lời ngắn:
+                              </span>
+                              <input
+                                type="text"
+                                maxLength={4}
+                                value={draft.shortAnswer}
+                                onChange={(e) => {
+                                  const val = e.target.value
+                                    .replace(/[^0-9.,-]/g, '')
+                                    .slice(0, 4);
+                                  setDraftBatch((prev) =>
+                                    prev.map((d) =>
+                                      d.tempId === draft.tempId ? { ...d, shortAnswer: val } : d,
+                                    ),
+                                  );
+                                }}
+                                placeholder="VD: -1,5"
+                                className="w-28 px-2.5 py-1 rounded border border-slate-300 bg-white font-mono-code text-xs"
+                              />
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5">
+                              <BookOpen className="w-3.5 h-3.5 text-blue-700" />
+                              <span>Lời giải chi tiết — điền mã LaTeX (nếu có)</span>
+                            </label>
+                            <div className="flex flex-wrap items-center gap-1">
+                              {BANK_LATEX_SNIPPETS.map((item) => (
+                                <button
+                                  key={item.label}
+                                  type="button"
+                                  onClick={() =>
+                                    setDraftBatch((prev) =>
+                                      prev.map((d) => {
+                                        if (d.tempId !== draft.tempId) return d;
+                                        const cur = d.explanation || '';
+                                        const sep =
+                                          cur && !cur.endsWith(' ') && !cur.endsWith('\n')
+                                            ? ' '
+                                            : '';
+                                        return { ...d, explanation: `${cur}${sep}${item.snippet}` };
+                                      }),
+                                    )
+                                  }
+                                  className="px-1.5 py-0.5 rounded border border-slate-200 bg-white text-[11px] font-mono-code text-slate-700 hover:border-blue-400 hover:text-blue-700"
+                                >
+                                  {item.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+                            <textarea
+                              value={draft.explanation}
+                              onChange={(e) =>
                                 setDraftBatch((prev) =>
                                   prev.map((d) =>
                                     d.tempId === draft.tempId
-                                      ? {
-                                          ...d,
-                                          statements: d.statements.map((s) =>
-                                            s.id === st.id ? { ...s, isTrue: !s.isTrue } : s,
-                                          ),
-                                        }
+                                      ? { ...d, explanation: e.target.value }
                                       : d,
                                   ),
                                 )
                               }
-                              className={`px-2.5 py-1 rounded border text-xs font-mono-code font-semibold ${
-                                st.isTrue
-                                  ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                                  : 'border-slate-300 bg-white text-slate-700'
-                              }`}
-                            >
-                              {st.id}) {st.isTrue ? 'Đúng' : 'Sai'}
-                            </button>
-                          ))}
-                        </div>
-                      )}
+                              onPaste={(e) => {
+                                const file = extractPastedImageFile(e);
+                                if (!file) return;
+                                e.preventDefault();
+                                e.stopPropagation();
+                                void handleAttachDraftImage(file, (url) =>
+                                  setDraftBatch((prev) =>
+                                    prev.map((d) =>
+                                      d.tempId === draft.tempId
+                                        ? { ...d, explanationImageUrl: url }
+                                        : d,
+                                    ),
+                                  ),
+                                );
+                              }}
+                              rows={3}
+                              placeholder="Điền lời giải chi tiết bằng mã LaTeX (nếu có) hoặc nhấn Ctrl+V để dán ảnh lời giải..."
+                              className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white font-mono-code text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                            />
+                            <div className="p-2.5 rounded-lg bg-white border border-slate-200 text-xs text-slate-800 min-h-[76px] space-y-2">
+                              <div className="text-[11px] font-medium text-slate-400">
+                                Xem trước lời giải:
+                              </div>
+                              {draft.explanation.trim() ? (
+                                <MathText text={draft.explanation} />
+                              ) : !draft.explanationImageUrl ? (
+                                <span className="text-slate-400 italic block">
+                                  Chưa có lời giải (có thể nhập LaTeX hoặc dán ảnh bên dưới).
+                                </span>
+                              ) : null}
+                              {draft.explanationImageUrl && (
+                                <img
+                                  src={draft.explanationImageUrl}
+                                  alt={`Ảnh lời giải câu mới ${idx + 1}`}
+                                  className="max-h-36 rounded border border-slate-200 bg-white object-contain"
+                                />
+                              )}
+                            </div>
+                          </div>
 
-                      {draft.type === 'short_answer' && (
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-semibold text-slate-600">Đáp án ngắn:</span>
-                          <input
-                            type="text"
-                            maxLength={4}
-                            value={draft.shortAnswer}
-                            onChange={(e) => {
-                              const val = e.target.value.replace(/[^0-9.,-]/g, '').slice(0, 4);
+                          <PasteImageField
+                            label="Ảnh đáp án / lời giải chi tiết (nếu có)"
+                            value={draft.explanationImageUrl}
+                            compact
+                            onError={(msg) => setUploadError(msg)}
+                            onChange={(url) =>
                               setDraftBatch((prev) =>
                                 prev.map((d) =>
-                                  d.tempId === draft.tempId ? { ...d, shortAnswer: val } : d,
+                                  d.tempId === draft.tempId
+                                    ? { ...d, explanationImageUrl: url }
+                                    : d,
                                 ),
-                              );
-                            }}
-                            placeholder="VD: -1,5"
-                            className="w-28 px-2.5 py-1 rounded border border-slate-300 bg-white font-mono-code text-xs"
+                              )
+                            }
                           />
                         </div>
-                      )}
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1189,57 +1336,38 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                 </div>
               </div>
 
-              <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label className="text-xs font-semibold text-slate-600">
-                    Đề bài (hỗ trợ LaTeX $...$ và dán trực tiếp ảnh Ctrl+V)
-                  </label>
-                  <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer">
-                    <ImagePlus className="w-3.5 h-3.5 text-blue-700" />
-                    <span>{manualDraft.imageUrl ? 'Đổi ảnh' : 'Chèn ảnh'}</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) {
-                          void handleAttachDraftImage(f, (url) =>
-                            setManualDraft((prev) => ({ ...prev, imageUrl: url })),
-                          );
-                        }
-                        e.target.value = '';
-                      }}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
+              <div className="space-y-2.5">
+                <label className="text-xs font-semibold text-slate-600 block">
+                  Đề bài (hỗ trợ LaTeX $...$ và dán trực tiếp ảnh Ctrl+V)
+                </label>
                 <textarea
                   value={manualDraft.stem}
                   onChange={(e) =>
                     setManualDraft((prev) => ({ ...prev, stem: e.target.value }))
                   }
+                  onPaste={(e) => {
+                    const file = extractPastedImageFile(e);
+                    if (!file) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    void handleAttachDraftImage(file, (url) =>
+                      setManualDraft((prev) => ({ ...prev, imageUrl: url })),
+                    );
+                  }}
                   rows={3}
-                  placeholder="VD: Cho hàm số $y = x^3 - 3x + 2$. Số điểm cực trị của hàm số là..."
+                  placeholder="VD: Cho hàm số $y = x^3 - 3x + 2$. Số điểm cực trị của hàm số là... (hoặc nhấn Ctrl+V để dán ảnh câu hỏi)"
                   className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 font-mono-code text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
-              </div>
 
-              {manualDraft.imageUrl && (
-                <div className="flex items-start gap-3 p-3 rounded-lg border border-slate-200 bg-slate-50">
-                  <img
-                    src={manualDraft.imageUrl}
-                    alt="Hình minh họa câu hỏi"
-                    className="max-h-44 rounded border border-slate-200 bg-white object-contain"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setManualDraft((prev) => ({ ...prev, imageUrl: '' }))}
-                    className="text-xs font-semibold text-red-600 hover:underline"
-                  >
-                    Xóa ảnh
-                  </button>
-                </div>
-              )}
+                <PasteImageField
+                  label="Ảnh minh họa câu hỏi (nếu có)"
+                  value={manualDraft.imageUrl}
+                  onError={(msg) => setUploadError(msg)}
+                  onChange={(url) =>
+                    setManualDraft((prev) => ({ ...prev, imageUrl: url }))
+                  }
+                />
+              </div>
 
               {manualDraft.type === 'mcq' && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -1350,15 +1478,84 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                 </div>
               )}
 
-              <textarea
-                value={manualDraft.explanation}
-                onChange={(e) =>
-                  setManualDraft((prev) => ({ ...prev, explanation: e.target.value }))
-                }
-                rows={2}
-                placeholder="Lời giải chi tiết theo form LaTeX (tùy chọn)..."
-                className="w-full px-3.5 py-2 rounded-lg border border-slate-300 font-mono-code text-xs sm:text-sm text-slate-800"
-              />
+              {/* Detailed LaTeX Solution Section */}
+              <div className="pt-3 border-t border-slate-100 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5">
+                    <BookOpen className="w-3.5 h-3.5 text-blue-700" />
+                    <span>Lời giải chi tiết — điền mã LaTeX (nếu có)</span>
+                  </label>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {BANK_LATEX_SNIPPETS.map((item) => (
+                      <button
+                        key={item.label}
+                        type="button"
+                        onClick={() =>
+                          setManualDraft((prev) => {
+                            const cur = prev.explanation || '';
+                            const sep =
+                              cur && !cur.endsWith(' ') && !cur.endsWith('\n') ? ' ' : '';
+                            return { ...prev, explanation: `${cur}${sep}${item.snippet}` };
+                          })
+                        }
+                        className="px-2 py-0.5 rounded border border-slate-200 bg-white text-[11px] font-mono-code text-slate-700 hover:border-blue-400 hover:text-blue-700"
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                  <textarea
+                    value={manualDraft.explanation}
+                    onChange={(e) =>
+                      setManualDraft((prev) => ({ ...prev, explanation: e.target.value }))
+                    }
+                    onPaste={(e) => {
+                      const file = extractPastedImageFile(e);
+                      if (!file) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      void handleAttachDraftImage(file, (url) =>
+                        setManualDraft((prev) => ({ ...prev, explanationImageUrl: url })),
+                      );
+                    }}
+                    rows={3}
+                    placeholder="Điền lời giải chi tiết bằng mã LaTeX (nếu có) hoặc nhấn Ctrl+V để dán ảnh lời giải..."
+                    className="w-full px-3.5 py-2 rounded-lg border border-slate-300 font-mono-code text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+
+                  <div className="p-3 rounded-lg bg-slate-50/70 border border-slate-200 text-xs sm:text-sm text-slate-800 min-h-[84px] space-y-2">
+                    <div className="text-[11px] font-medium text-slate-500">
+                      Xem trước lời giải:
+                    </div>
+                    {manualDraft.explanation.trim() ? (
+                      <MathText text={manualDraft.explanation} />
+                    ) : !manualDraft.explanationImageUrl ? (
+                      <span className="text-slate-400 italic block">
+                        Nhập mã LaTeX ở bên trái hoặc dán ảnh lời giải bên dưới (có thể bỏ trống nếu không có).
+                      </span>
+                    ) : null}
+                    {manualDraft.explanationImageUrl && (
+                      <img
+                        src={manualDraft.explanationImageUrl}
+                        alt="Ảnh lời giải chi tiết"
+                        className="max-h-44 rounded border border-slate-200 bg-white object-contain"
+                      />
+                    )}
+                  </div>
+                </div>
+
+                <PasteImageField
+                  label="Ảnh đáp án / lời giải chi tiết (nếu có)"
+                  value={manualDraft.explanationImageUrl}
+                  onError={(msg) => setUploadError(msg)}
+                  onChange={(url) =>
+                    setManualDraft((prev) => ({ ...prev, explanationImageUrl: url }))
+                  }
+                />
+              </div>
 
               <div className="flex justify-end">
                 <button
@@ -1591,7 +1788,9 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
             const q = item.question;
             const isExpanded = expandedIds.includes(item.uid);
             const isSelected = selectedUids.includes(item.uid);
-            const hasExplanation = Boolean(q.explanation?.trim());
+            const hasExplanation = Boolean(
+              q.explanation?.trim() || q.explanationImageUrl,
+            );
 
             return (
               <article
@@ -1864,15 +2063,22 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                     </div>
 
                     {hasExplanation ? (
-                      <div className="text-slate-800 leading-relaxed bg-slate-50/70 border border-slate-200 rounded-lg p-3.5">
-                        <div className="text-xs font-semibold text-blue-700 mb-1">
+                      <div className="text-slate-800 leading-relaxed bg-slate-50/70 border border-slate-200 rounded-lg p-3.5 space-y-2.5">
+                        <div className="text-xs font-semibold text-blue-700">
                           Lời giải chi tiết:
                         </div>
-                        <MathText text={q.explanation!} />
+                        {q.explanation?.trim() && <MathText text={q.explanation} />}
+                        {q.explanationImageUrl && (
+                          <img
+                            src={q.explanationImageUrl}
+                            alt="Ảnh lời giải chi tiết"
+                            className="max-h-72 rounded border border-slate-200 bg-white object-contain"
+                          />
+                        )}
                       </div>
                     ) : (
                       <div className="text-xs text-slate-500 italic">
-                        Câu hỏi này chưa có lời giải LaTeX chi tiết.
+                        Câu hỏi này chưa có lời giải chi tiết.
                       </div>
                     )}
                   </div>

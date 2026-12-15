@@ -86,11 +86,14 @@ service cloud.firestore {
             && request.resource.data.authorId == uid
             && request.resource.data.stem is string && request.resource.data.stem.size() <= 6000
             && (!('imageUrl' in request.resource.data) || (request.resource.data.imageUrl is string && request.resource.data.imageUrl.size() <= 350000))
+            && (!('explanationImageUrl' in request.resource.data) || (request.resource.data.explanationImageUrl is string && request.resource.data.explanationImageUrl.size() <= 350000))
             && request.resource.data.createdAt == request.time
             && request.resource.data.updatedAt == request.time;
           allow update: if isSignedIn() && request.auth.uid == uid
             && request.resource.data.authorId == resource.data.authorId
             && request.resource.data.createdAt == resource.data.createdAt
+            && (!('imageUrl' in request.resource.data) || (request.resource.data.imageUrl is string && request.resource.data.imageUrl.size() <= 350000))
+            && (!('explanationImageUrl' in request.resource.data) || (request.resource.data.explanationImageUrl is string && request.resource.data.explanationImageUrl.size() <= 350000))
             && request.resource.data.updatedAt == request.time;
           allow delete: if isSignedIn() && request.auth.uid == uid;
         }
@@ -124,6 +127,7 @@ service cloud.firestore {
           && request.resource.data.ownerId == uid
           && request.resource.data.stem is string && request.resource.data.stem.size() <= 6000
           && (!('imageUrl' in request.resource.data) || (request.resource.data.imageUrl is string && request.resource.data.imageUrl.size() <= 350000))
+          && (!('explanationImageUrl' in request.resource.data) || (request.resource.data.explanationImageUrl is string && request.resource.data.explanationImageUrl.size() <= 350000))
           && request.resource.data.createdAt == request.time
           && request.resource.data.updatedAt == request.time;
         allow update: if isSignedIn() && request.auth.uid == uid
@@ -305,7 +309,7 @@ service cloud.firestore {
 
     function isValidBankQuestion(data) {
       return data.keys().hasAll(['part', 'type', 'stem', 'options', 'statements', 'topic', 'authorId', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['part', 'type', 'stem', 'imageUrl', 'options', 'correctOption', 'statements', 'shortAnswer', 'explanation', 'topic', 'sourceNote', 'usedInExamIds', 'authorId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['part', 'type', 'stem', 'imageUrl', 'options', 'correctOption', 'statements', 'shortAnswer', 'explanation', 'explanationImageUrl', 'topic', 'sourceNote', 'usedInExamIds', 'authorId', 'createdAt', 'updatedAt'])
         && data.part in ['I', 'II', 'III']
         && data.type in ['mcq', 'true_false', 'short_answer']
         && data.stem is string && data.stem.size() >= 1 && data.stem.size() <= 6000
@@ -316,6 +320,7 @@ service cloud.firestore {
         && (!('correctOption' in data) || (data.correctOption is string && data.correctOption.size() <= 4))
         && (!('shortAnswer' in data) || (data.shortAnswer is string && data.shortAnswer.size() <= 12))
         && (!('explanation' in data) || (data.explanation is string && data.explanation.size() <= 4000))
+        && (!('explanationImageUrl' in data) || (data.explanationImageUrl is string && data.explanationImageUrl.size() <= 350000))
         && (!('sourceNote' in data) || (data.sourceNote is string && data.sourceNote.size() <= 200))
         && (!('usedInExamIds' in data) || (data.usedInExamIds is list && data.usedInExamIds.size() <= 30 && (data.usedInExamIds.size() == 0 || data.usedInExamIds[0] is string)));
     }
@@ -333,7 +338,7 @@ service cloud.firestore {
         && request.resource.data.authorId == resource.data.authorId
         && request.resource.data.createdAt == resource.data.createdAt
         && request.resource.data.updatedAt == request.time
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['part', 'type', 'stem', 'imageUrl', 'options', 'correctOption', 'statements', 'shortAnswer', 'explanation', 'topic', 'sourceNote', 'usedInExamIds', 'updatedAt']);
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['part', 'type', 'stem', 'imageUrl', 'options', 'correctOption', 'statements', 'shortAnswer', 'explanation', 'explanationImageUrl', 'topic', 'sourceNote', 'usedInExamIds', 'updatedAt']);
       allow delete: if isValidId(questionId) && isAdmin();
     }
   }

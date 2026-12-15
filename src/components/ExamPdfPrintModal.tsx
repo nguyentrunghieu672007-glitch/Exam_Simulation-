@@ -599,7 +599,9 @@ export const ExamPdfPrintModal: React.FC<ExamPdfPrintModalProps> = ({
         ),
       });
 
-      const explainedQuestions = sortedQuestions.filter((q) => Boolean(q.explanation?.trim()));
+      const explainedQuestions = sortedQuestions.filter((q) =>
+        Boolean(q.explanation?.trim() || q.explanationImageUrl),
+      );
       if (explainedQuestions.length > 0) {
         list.push({
           id: 'explanations_title',
@@ -639,7 +641,23 @@ export const ExamPdfPrintModal: React.FC<ExamPdfPrintModalProps> = ({
                 <div style={{ fontWeight: 700, color: '#1e3a8a', marginBottom: '3px' }}>
                   Lời giải Câu {q.order}:
                 </div>
-                <MathText text={q.explanation || ''} />
+                {q.explanation?.trim() && <MathText text={q.explanation} />}
+                {q.explanationImageUrl && (
+                  <div style={{ marginTop: q.explanation?.trim() ? '6px' : '2px' }}>
+                    <img
+                      src={q.explanationImageUrl}
+                      alt={`Ảnh lời giải Câu ${q.order}`}
+                      style={{
+                        maxHeight: '220px',
+                        maxWidth: '100%',
+                        objectFit: 'contain',
+                        borderRadius: '4px',
+                        border: '1px solid #cbd5e1',
+                        backgroundColor: '#ffffff',
+                      }}
+                    />
+                  </div>
+                )}
               </div>
             ),
           });

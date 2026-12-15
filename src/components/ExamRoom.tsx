@@ -740,15 +740,28 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
               </span>
             </div>
 
-            {q.explanation && q.explanation.trim() && (
-              <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50/40 px-4 py-3.5 space-y-1.5">
+            {(q.explanation?.trim() || q.explanationImageUrl) && (
+              <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50/40 px-4 py-3.5 space-y-2">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-blue-800">
                   <BookOpen className="w-3.5 h-3.5" />
                   <span>Lời giải chi tiết</span>
                 </div>
-                <div className="text-sm leading-relaxed text-slate-800">
-                  <MathText text={q.explanation} />
-                </div>
+                {q.explanation?.trim() && (
+                  <div className="text-sm leading-relaxed text-slate-800">
+                    <MathText text={q.explanation} />
+                  </div>
+                )}
+                {q.explanationImageUrl && (
+                  <div>
+                    <img
+                      src={q.explanationImageUrl}
+                      alt={`Ảnh lời giải Câu ${q.order}`}
+                      referrerPolicy="no-referrer"
+                      onClick={() => setZoomedImageUrl(q.explanationImageUrl!)}
+                      className="max-h-72 w-auto max-w-full rounded-lg border border-slate-200 bg-white object-contain cursor-zoom-in"
+                    />
+                  </div>
+                )}
               </div>
             )}
           </div>

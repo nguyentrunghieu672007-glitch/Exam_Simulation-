@@ -2072,13 +2072,21 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                                 </div>
                               )}
 
-                              {q.explanation && (
-                                <div className="p-3 rounded-lg bg-blue-50/70 border border-blue-100 text-xs sm:text-sm text-slate-800 space-y-1">
+                              {(q.explanation?.trim() || q.explanationImageUrl) && (
+                                <div className="p-3 rounded-lg bg-blue-50/70 border border-blue-100 text-xs sm:text-sm text-slate-800 space-y-2">
                                   <div className="font-semibold text-blue-900 flex items-center gap-1.5">
                                     <BookOpen className="w-3.5 h-3.5" />
                                     Lời giải tham khảo
                                   </div>
-                                  <MathText text={q.explanation} />
+                                  {q.explanation?.trim() && <MathText text={q.explanation} />}
+                                  {q.explanationImageUrl && (
+                                    <img
+                                      src={q.explanationImageUrl}
+                                      alt={`Ảnh lời giải Câu ${q.order}`}
+                                      referrerPolicy="no-referrer"
+                                      className="max-h-56 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
+                                    />
+                                  )}
                                 </div>
                               )}
                             </div>
