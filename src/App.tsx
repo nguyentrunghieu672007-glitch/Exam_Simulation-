@@ -6,6 +6,7 @@ import {
   Clock,
   Download,
   FilePlus2,
+  KeyRound,
   LogIn,
   LogOut,
   Pencil,
@@ -17,6 +18,7 @@ import {
 import { AdminExamStudio } from './components/AdminExamStudio';
 import { ClassroomsView } from './components/ClassroomsView';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { ExamAnswerKeyModal } from './components/ExamAnswerKeyModal';
 import { ExamRoom } from './components/ExamRoom';
 import { QuestionBankView } from './components/QuestionBankView';
 import { HistoryView, RevisionBankView } from './components/RevisionAndHistory';
@@ -70,7 +72,12 @@ function MainApp() {
     exam: Exam;
     questions: ExamQuestion[];
   } | null>(null);
+  const [answerKeyModalData, setAnswerKeyModalData] = useState<{
+    exam: Exam;
+    questions: ExamQuestion[];
+  } | null>(null);
   const [loadingExamId, setLoadingExamId] = useState<string | null>(null);
+  const [loadingAnswerKeyId, setLoadingAnswerKeyId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -175,6 +182,18 @@ function MainApp() {
       showToast(err instanceof Error ? err.message : 'Không thể mở đề thi để chỉnh sửa.');
     } finally {
       setLoadingExamId(null);
+    }
+  };
+
+  const handleOpenAnswerKey = async (exam: Exam) => {
+    setLoadingAnswerKeyId(exam.id);
+    try {
+      const questions = await fetchExamQuestions(exam, user?.uid);
+      setAnswerKeyModalData({ exam, questions });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể tải bảng đáp án của đề thi.');
+    } finally {
+      setLoadingAnswerKeyId(null);
     }
   };
 
@@ -642,27 +661,41 @@ function MainApp() {
                               )}
                             </div>
 
-                            {canDelete && (
+                            {(adminFlag || canDelete) && (
                               <div className="flex items-center gap-1 shrink-0">
                                 {adminFlag && (
                                   <button
                                     type="button"
+                                    disabled={loadingAnswerKeyId === exam.id}
+                                    onClick={() => handleOpenAnswerKey(exam)}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-emerald-200 bg-emerald-50/70 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                                    title="Xem nhanh bảng đáp án toàn bộ các câu"
+                                  >
+                                    <KeyRound className="w-3 h-3" />
+                                    {loadingAnswerKeyId === exam.id ? 'Đang tải...' : 'Đáp án'}
+                                  </button>
+                                )}
+                                {canDelete && adminFlag && (
+                                  <button
+                                    type="button"
                                     onClick={() => handleEditExam(exam)}
-                                    className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium text-blue-700 hover:bg-blue-50"
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium text-blue-700 hover:bg-blue-50 whitespace-nowrap shrink-0"
                                     title="Chỉnh sửa & gắn lời giải LaTeX"
                                   >
                                     <Pencil className="w-3 h-3" />
-                                    Sửa / Lời giải
+                                    Sửa
                                   </button>
                                 )}
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteExam(exam)}
-                                  className="p-1 text-slate-400 hover:text-red-600 rounded"
-                                  title="Xóa đề thi"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
+                                {canDelete && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteExam(exam)}
+                                    className="p-1 text-slate-400 hover:text-red-600 rounded"
+                                    title="Xóa đề thi"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
                               </div>
                             )}
                           </div>
@@ -780,7 +813,10 @@ function MainApp() {
           <AdminExamStudio
             user={user}
             editingExam={editingExam}
+            managedExams={[...personalExams, ...cloudExams]}
             onClearEditingExam={() => setEditingExam(null)}
+            onEditExistingExam={handleEditExam}
+            onDeleteExistingExam={handleDeleteExam}
             onRequestSignIn={handleSignIn}
             onExamSaved={async (_examId, isPersonal, regradeInfo) => {
               const wasEditing = Boolean(editingExam);
@@ -821,6 +857,15 @@ function MainApp() {
           />
         )}
       </main>
+
+      {answerKeyModalData && (
+        <ExamAnswerKeyModal
+          exam={answerKeyModalData.exam}
+          questions={answerKeyModalData.questions}
+          onClose={() => setAnswerKeyModalData(null)}
+          onEditExam={handleEditExam}
+        />
+      )}
     </div>
   );
 }

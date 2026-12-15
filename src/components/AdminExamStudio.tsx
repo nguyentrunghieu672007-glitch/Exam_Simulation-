@@ -4,6 +4,9 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
   Code2,
   Eye,
   FileText,
@@ -12,6 +15,7 @@ import {
   KeyRound,
   Layers,
   ListChecks,
+  Pencil,
   Play,
   Plus,
   Printer,
@@ -24,6 +28,7 @@ import {
 import type { User } from 'firebase/auth';
 import { isUserAdmin } from '../firebase';
 import {
+  fetchExamQuestions,
   saveExamWithQuestions,
   syncAndRegradeExamAssignmentsAndSubmissions,
   type RegradeResultSummary,
@@ -42,19 +47,27 @@ import {
   buildExamSummaryCounts,
   compressQuestionImage,
   getEffectiveQuestionTopic,
+  getGradeLabel,
   isValidShortAnswerFormat,
   MATH_TOPIC_TAGS,
   parseAnswerKeyLocal,
   parseBulkLatexSolutions,
   parseLatexExamLocal,
 } from '../utils/examParser';
+import {
+  ExamAnswerKeyGrid,
+  formatCompactAnswerKey,
+} from './ExamAnswerKeyModal';
 import { ExamPdfPrintModal } from './ExamPdfPrintModal';
 import { MathText } from './MathText';
 
 interface AdminExamStudioProps {
   user: User | null;
   editingExam?: { exam: Exam; questions: ExamQuestion[] } | null;
+  managedExams?: Exam[];
   onClearEditingExam?: () => void;
+  onEditExistingExam?: (exam: Exam) => void;
+  onDeleteExistingExam?: (exam: Exam) => void;
   onRequestSignIn: () => void;
   onExamSaved: (
     examId: string,
@@ -124,7 +137,10 @@ const SUBJECT_OPTIONS = [
 export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
   user,
   editingExam,
+  managedExams = [],
   onClearEditingExam,
+  onEditExistingExam,
+  onDeleteExistingExam,
   onRequestSignIn,
   onExamSaved,
   onPreviewInExamRoom,
@@ -172,6 +188,47 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
   const [showBulkSolutionDrawer, setShowBulkSolutionDrawer] = useState(false);
   const [bulkSolutionsText, setBulkSolutionsText] = useState('');
   const [bulkSolutionsStatus, setBulkSolutionsStatus] = useState<string | null>(null);
+
+  // Saved exams per-exam inline answer key boxes
+  const [expandedAnswerExamIds, setExpandedAnswerExamIds] = useState<string[]>([]);
+  const [cachedExamQuestions, setCachedExamQuestions] = useState<
+    Record<string, ExamQuestion[]>
+  >({});
+  const [loadingAnswerExamId, setLoadingAnswerExamId] = useState<string | null>(null);
+  const [answerLoadError, setAnswerLoadError] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    setCachedExamQuestions({});
+  }, [managedExams]);
+
+  const handleToggleManagedExamAnswers = async (exam: Exam) => {
+    const isOpen = expandedAnswerExamIds.includes(exam.id);
+    if (isOpen) {
+      setExpandedAnswerExamIds((prev) => prev.filter((id) => id !== exam.id));
+      return;
+    }
+    setExpandedAnswerExamIds((prev) => [...prev, exam.id]);
+    if (cachedExamQuestions[exam.id]) return;
+
+    setLoadingAnswerExamId(exam.id);
+    setAnswerLoadError((prev) => {
+      const next = { ...prev };
+      delete next[exam.id];
+      return next;
+    });
+    try {
+      const qs = await fetchExamQuestions(exam, user?.uid);
+      setCachedExamQuestions((prev) => ({ ...prev, [exam.id]: qs }));
+    } catch (err) {
+      setAnswerLoadError((prev) => ({
+        ...prev,
+        [exam.id]:
+          err instanceof Error ? err.message : 'Không thể tải danh sách đáp án của đề này.',
+      }));
+    } finally {
+      setLoadingAnswerExamId((cur) => (cur === exam.id ? null : cur));
+    }
+  };
 
   useEffect(() => {
     if (!editingExam) return;
@@ -1226,19 +1283,22 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
               </div>
             </div>
 
-            {/* Quick Question Number Jump Bar */}
+            {/* Quick Question Number + Answer Key Navigator Bar */}
             <div className="flex flex-wrap items-center gap-1.5 pt-1">
-              <span className="text-xs font-medium text-slate-500 mr-1">Chuyển nhanh:</span>
+              <span className="text-xs font-medium text-slate-500 mr-1">
+                Điều hướng &amp; đáp án:
+              </span>
               {filteredQuestions.map((q) => {
                 const hasSol = Boolean(q.explanation?.trim());
                 const hasIssue = getQuestionIssues(q).length > 0;
+                const compactAns = formatCompactAnswerKey(q, true);
                 return (
                   <button
                     key={q.id}
                     type="button"
                     onClick={() => jumpToQuestion(q.id)}
-                    title={`Câu ${q.order}${hasSol ? ' · Đã có lời giải LaTeX' : ' · Chưa có lời giải'}`}
-                    className={`w-8 h-8 rounded-lg text-xs font-mono-code font-semibold tabular-nums border transition-colors ${
+                    title={`Câu ${q.order} · Đáp án: ${formatCompactAnswerKey(q)}${hasSol ? ' · Đã có lời giải LaTeX' : ''}`}
+                    className={`min-w-[44px] px-2 py-1 rounded-lg text-[11px] font-mono-code font-semibold tabular-nums border transition-colors flex flex-col items-center justify-center leading-tight ${
                       hasIssue
                         ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
                         : hasSol
@@ -1246,7 +1306,8 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                           : 'border-slate-200 bg-white text-slate-700 hover:border-blue-400 hover:text-blue-700'
                     }`}
                   >
-                    {q.order}
+                    <span className="text-[10px] opacity-70">{q.order}</span>
+                    <span className="font-bold">{compactAns}</span>
                   </button>
                 );
               })}
@@ -1911,6 +1972,126 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
           </div>
         </div>
       </section>
+
+      {/* SECTION 3: Created Exams List with Per-Exam Quick Answer Key Navigator */}
+      {managedExams.length > 0 && (
+        <section className="bg-white border border-slate-200 rounded-xl p-6 sm:p-7 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
+            <div className="space-y-1">
+              <h3 className="text-lg font-display font-bold text-slate-900">
+                Đề thi đã tạo ({managedExams.length})
+              </h3>
+              <p className="text-xs text-slate-500">
+                Bấm vào ô <strong>Đáp án</strong> ở từng đề để xem nhanh đáp án toàn bộ các câu theo dạng bảng điều hướng.
+              </p>
+            </div>
+          </div>
+
+          <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl overflow-hidden">
+            {managedExams.map((ex) => {
+              const isOpen = expandedAnswerExamIds.includes(ex.id);
+              const isLoading = loadingAnswerExamId === ex.id;
+              const qs = cachedExamQuestions[ex.id];
+              const loadErr = answerLoadError[ex.id];
+
+              return (
+                <div key={ex.id} className="bg-white p-4 sm:p-5 space-y-4">
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 tabular-nums">
+                        <span className="font-semibold text-blue-700">{ex.subject}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{getGradeLabel(ex.grade)}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="w-3 h-3" />
+                          {ex.durationMinutes} phút
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          {ex.totalQuestions} câu (I:{ex.part1Count} · II:{ex.part2Count} · III:
+                          {ex.part3Count})
+                        </span>
+                        {ex.isPersonal && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>Đề cá nhân</span>
+                          </>
+                        )}
+                        {ex.status === 'draft' && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="text-amber-700 font-medium">Bản nháp</span>
+                          </>
+                        )}
+                      </div>
+                      <div className="text-sm sm:text-base font-display font-bold text-slate-900">
+                        {ex.title}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleManagedExamAnswers(ex)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                          isOpen
+                            ? 'border-blue-600 bg-blue-700 text-white'
+                            : 'border-emerald-200 bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100'
+                        }`}
+                      >
+                        <KeyRound className="w-3.5 h-3.5" />
+                        <span>Đáp án</span>
+                        {isOpen ? (
+                          <ChevronUp className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+
+                      {onEditExistingExam && (
+                        <button
+                          type="button"
+                          onClick={() => onEditExistingExam(ex)}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                        >
+                          <Pencil className="w-3.5 h-3.5 text-blue-700" />
+                          Sửa đề
+                        </button>
+                      )}
+
+                      {onDeleteExistingExam && !ex.isSample && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteExistingExam(ex)}
+                          className="p-2 rounded-lg border border-slate-200 text-slate-400 hover:text-red-600 hover:border-red-200 hover:bg-red-50 transition-colors"
+                          title="Xóa đề thi"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {isOpen && (
+                    <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                      {isLoading ? (
+                        <div className="text-xs text-slate-500 py-2">
+                          Đang tải bảng đáp án...
+                        </div>
+                      ) : loadErr ? (
+                        <div className="text-xs text-red-600">{loadErr}</div>
+                      ) : qs ? (
+                        <ExamAnswerKeyGrid questions={qs} compact />
+                      ) : null}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {pdfModalConfig.open && questions.length > 0 && (
         <ExamPdfPrintModal
