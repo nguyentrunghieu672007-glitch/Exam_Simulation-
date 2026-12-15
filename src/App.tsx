@@ -375,7 +375,7 @@ function MainApp() {
             onClick={() => setActiveTab('library')}
             className="text-lg font-display font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
           >
-            LuyệnĐề THPT
+            Studyint
           </button>
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
@@ -465,11 +465,8 @@ function MainApp() {
             <section className="bg-white border border-slate-200 rounded-xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch">
               <div className="lg:col-span-7 p-6 sm:p-8 flex flex-col justify-between gap-6">
                 <div className="space-y-3">
-                  <div className="text-xs font-medium text-blue-700">
-                    Chương trình GDPT 2018 · Cấu trúc 3 phần chuẩn Bộ GD&amp;ĐT
-                  </div>
                   <h1 className="text-2xl sm:text-4xl font-display font-bold text-slate-900 text-balance leading-tight">
-                    Luyện đề thi THPT Quốc Gia &amp; Cấp 3 thông minh
+                    Luyện đề thi hiệu quả thông minh
                   </h1>
                   <p className="text-sm sm:text-base text-slate-600 leading-relaxed max-w-2xl">
                     Làm bài trực tuyến với đồng hồ đếm ngược, bảng điều hướng câu hỏi, hỗ trợ hình vẽ phóng to và đầy đủ 3 dạng thức: Trắc nghiệm ABCD, Đúng/Sai 4 ý và Trả lời ngắn.
