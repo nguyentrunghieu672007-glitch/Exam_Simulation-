@@ -29,6 +29,7 @@ import type { User } from 'firebase/auth';
 import { isUserAdmin } from '../firebase';
 import {
   fetchExamQuestions,
+  markBankQuestionsUsedInExam,
   saveExamWithQuestions,
   syncAndRegradeExamAssignmentsAndSubmissions,
   type RegradeResultSummary,
@@ -64,8 +65,10 @@ import { MathText } from './MathText';
 interface AdminExamStudioProps {
   user: User | null;
   editingExam?: { exam: Exam; questions: ExamQuestion[] } | null;
+  importedBankQuestions?: ExamQuestion[] | null;
   managedExams?: Exam[];
   onClearEditingExam?: () => void;
+  onClearImportedBankQuestions?: () => void;
   onEditExistingExam?: (exam: Exam) => void;
   onDeleteExistingExam?: (exam: Exam) => void;
   onRequestSignIn: () => void;
@@ -137,8 +140,10 @@ const SUBJECT_OPTIONS = [
 export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
   user,
   editingExam,
+  importedBankQuestions,
   managedExams = [],
   onClearEditingExam,
+  onClearImportedBankQuestions,
   onEditExistingExam,
   onDeleteExistingExam,
   onRequestSignIn,
@@ -248,6 +253,22 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     );
     setErrorMsg(null);
   }, [editingExam]);
+
+  useEffect(() => {
+    if (!importedBankQuestions || importedBankQuestions.length === 0) return;
+    const reindexed = importedBankQuestions.map((q, idx) => ({ ...q, order: idx + 1 }));
+    setExamTitle('Đề thi mới từ Ngân hàng câu');
+    setSubject('Toán');
+    setGrade('THPTQG');
+    setQuestions(reindexed);
+    setPreviewMathIds(reindexed.map((q) => q.id));
+    setExpandedExplanationIds([]);
+    setParseStatusMsg(
+      `Đã nạp ${reindexed.length} câu hỏi từ Ngân hàng câu vào đề mới. Hãy đặt tên đề và bấm Xuất bản lên Kho đề chung (các câu sẽ tự động đánh dấu Đã sử dụng kèm địa chỉ đề này).`,
+    );
+    setErrorMsg(null);
+    onClearImportedBankQuestions?.();
+  }, [importedBankQuestions, onClearImportedBankQuestions]);
 
   const reindexQuestions = (list: ExamQuestion[]): ExamQuestion[] =>
     list.map((q, idx) => ({ ...q, order: idx + 1 }));
@@ -660,6 +681,13 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
         questions: normalizedQs,
         saveAsPersonal,
       });
+
+      const bankIds = normalizedQs
+        .map((q) => q.sourceBankId)
+        .filter((x): x is string => Boolean(x));
+      if (bankIds.length > 0 && adminFlag) {
+        await markBankQuestionsUsedInExam(user, bankIds, id).catch(() => undefined);
+      }
 
       let regradeInfo: RegradeResultSummary | undefined;
       if (!saveAsPersonal && adminFlag) {

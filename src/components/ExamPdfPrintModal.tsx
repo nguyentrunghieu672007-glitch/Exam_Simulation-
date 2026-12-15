@@ -115,6 +115,16 @@ export const ExamPdfPrintModal: React.FC<ExamPdfPrintModalProps> = ({
         >
           <div
             style={{
+              fontSize: '11px',
+              fontWeight: 600,
+              color: '#334155',
+              marginBottom: '6px',
+            }}
+          >
+            cre : Hiếu Nguyễn
+          </div>
+          <div
+            style={{
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'flex-start',

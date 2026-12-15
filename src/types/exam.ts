@@ -37,6 +37,7 @@ export interface ExamQuestion {
   explanation?: string;
   points: number;
   topic?: string;
+  sourceBankId?: string;
   authorId?: string;
   qualityWarning?: string;
 }
@@ -264,4 +265,23 @@ export interface ParsedExamResponse {
       figureBox?: FigureBox;
     }
   >;
+}
+
+export interface BankQuestionRecord {
+  id: string;
+  part: ExamPart;
+  type: QuestionType;
+  stem: string;
+  imageUrl?: string;
+  options: McqOption[];
+  correctOption?: 'A' | 'B' | 'C' | 'D' | '';
+  statements: TrueFalseStatement[];
+  shortAnswer?: string;
+  explanation?: string;
+  topic: string;
+  sourceNote?: string;
+  usedInExamIds?: string[];
+  authorId: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }

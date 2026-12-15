@@ -19,6 +19,7 @@ import { updateProfile, type User } from 'firebase/auth';
 import { db, handleFirestoreError, isUserAdmin, OperationType, storage } from '../firebase';
 import { gradeExam } from '../utils/examParser';
 import type {
+  BankQuestionRecord,
   ClassAssignment,
   ClassInvite,
   ClassJoinRequest,
@@ -278,6 +279,9 @@ export async function saveExamWithQuestions(params: {
         }
         if (q.topic) {
           payload.topic = q.topic.slice(0, 120);
+        }
+        if (q.sourceBankId) {
+          payload.sourceBankId = sanitizeId(q.sourceBankId);
         }
 
         batch.set(qRef, payload);
@@ -1496,4 +1500,244 @@ export async function syncAndRegradeExamAssignmentsAndSubmissions(params: {
     rulesUpdateRequired,
   };
 }
+
+// ==========================================
+// STANDALONE QUESTION BANK CRUD
+// ==========================================
+
+export async function fetchBankQuestions(
+  user: User | null,
+): Promise<BankQuestionRecord[]> {
+  if (!user) return [];
+  const path = 'questionBank';
+  try {
+    const q = query(
+      collection(db, path),
+      orderBy('createdAt', 'desc'),
+      limit(300),
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({
+      ...(d.data() as Omit<BankQuestionRecord, 'id'>),
+      id: d.id,
+    }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveBankQuestions(
+  user: User,
+  items: Array<
+    Omit<BankQuestionRecord, 'id' | 'authorId' | 'createdAt' | 'updatedAt'> & {
+      id?: string;
+    }
+  >,
+): Promise<BankQuestionRecord[]> {
+  if (!isUserAdmin(user)) {
+    throw new Error('Chỉ tài khoản Admin mới có quyền tải câu hỏi lên Ngân hàng câu.');
+  }
+  const path = 'questionBank';
+  const saved: BankQuestionRecord[] = [];
+  try {
+    for (let offset = 0; offset < items.length; offset += 40) {
+      const chunk = items.slice(offset, offset + 40);
+      const batch = writeBatch(db);
+      for (let i = 0; i < chunk.length; i++) {
+        const item = chunk[i];
+        const qId = sanitizeId(
+          item.id || `qb_${Date.now()}_${offset + i}_${Math.random().toString(36).slice(2, 6)}`,
+        );
+        const ref = doc(db, path, qId);
+
+        const options = (item.options || []).slice(0, 4).map((o) => ({
+          key: o.key,
+          text: (o.text || '').slice(0, 1500),
+        }));
+        const statements = (item.statements || []).slice(0, 4).map((s) => ({
+          id: s.id,
+          text: (s.text || '').slice(0, 1500),
+          isTrue: Boolean(s.isTrue),
+        }));
+        const topic = (item.topic || 'Chuyên đề khác').trim().slice(0, 120) || 'Chuyên đề khác';
+
+        const payload: Record<string, unknown> = {
+          part: item.part,
+          type: item.type,
+          stem: (item.stem || '').trim().slice(0, 6000),
+          options,
+          statements,
+          topic,
+          authorId: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+
+        if (item.imageUrl && item.imageUrl.length <= 350000) {
+          payload.imageUrl = item.imageUrl;
+        }
+        if (item.correctOption) {
+          payload.correctOption = item.correctOption.slice(0, 4);
+        }
+        if (item.shortAnswer?.trim()) {
+          payload.shortAnswer = item.shortAnswer.trim().slice(0, 12);
+        }
+        if (item.explanation?.trim()) {
+          payload.explanation = item.explanation.trim().slice(0, 4000);
+        }
+        if (item.sourceNote?.trim()) {
+          payload.sourceNote = item.sourceNote.trim().slice(0, 200);
+        }
+        if (item.usedInExamIds && item.usedInExamIds.length > 0) {
+          payload.usedInExamIds = Array.from(
+            new Set(item.usedInExamIds.map((x) => sanitizeId(x))),
+          ).slice(0, 30);
+        }
+
+        batch.set(ref, payload);
+        saved.push({
+          id: qId,
+          part: item.part,
+          type: item.type,
+          stem: payload.stem as string,
+          imageUrl: payload.imageUrl as string | undefined,
+          options,
+          correctOption: (payload.correctOption as BankQuestionRecord['correctOption']) || '',
+          statements,
+          shortAnswer: payload.shortAnswer as string | undefined,
+          explanation: payload.explanation as string | undefined,
+          topic,
+          sourceNote: payload.sourceNote as string | undefined,
+          usedInExamIds: (payload.usedInExamIds as string[]) || [],
+          authorId: user.uid,
+        });
+      }
+      await batch.commit();
+    }
+    return saved;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function updateBankQuestion(
+  user: User,
+  questionId: string,
+  patch: Partial<
+    Pick<
+      BankQuestionRecord,
+      | 'part'
+      | 'type'
+      | 'stem'
+      | 'imageUrl'
+      | 'options'
+      | 'correctOption'
+      | 'statements'
+      | 'shortAnswer'
+      | 'explanation'
+      | 'topic'
+      | 'sourceNote'
+      | 'usedInExamIds'
+    >
+  >,
+): Promise<void> {
+  if (!isUserAdmin(user)) {
+    throw new Error('Chỉ tài khoản Admin mới có quyền cập nhật câu hỏi.');
+  }
+  const safeId = sanitizeId(questionId);
+  const path = `questionBank/${safeId}`;
+  try {
+    const updatePayload: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+    if (patch.part !== undefined) updatePayload.part = patch.part;
+    if (patch.type !== undefined) updatePayload.type = patch.type;
+    if (patch.stem !== undefined) updatePayload.stem = patch.stem.trim().slice(0, 6000);
+    if (patch.imageUrl !== undefined) {
+      updatePayload.imageUrl =
+        patch.imageUrl && patch.imageUrl.length <= 350000 ? patch.imageUrl : '';
+    }
+    if (patch.options !== undefined) {
+      updatePayload.options = patch.options.slice(0, 4).map((o) => ({
+        key: o.key,
+        text: (o.text || '').slice(0, 1500),
+      }));
+    }
+    if (patch.correctOption !== undefined) {
+      updatePayload.correctOption = (patch.correctOption || '').slice(0, 4);
+    }
+    if (patch.statements !== undefined) {
+      updatePayload.statements = patch.statements.slice(0, 4).map((s) => ({
+        id: s.id,
+        text: (s.text || '').slice(0, 1500),
+        isTrue: Boolean(s.isTrue),
+      }));
+    }
+    if (patch.shortAnswer !== undefined) {
+      updatePayload.shortAnswer = (patch.shortAnswer || '').trim().slice(0, 12);
+    }
+    if (patch.explanation !== undefined) {
+      updatePayload.explanation = (patch.explanation || '').trim().slice(0, 4000);
+    }
+    if (patch.topic !== undefined) {
+      updatePayload.topic =
+        (patch.topic || 'Chuyên đề khác').trim().slice(0, 120) || 'Chuyên đề khác';
+    }
+    if (patch.sourceNote !== undefined) {
+      updatePayload.sourceNote = (patch.sourceNote || '').trim().slice(0, 200);
+    }
+    if (patch.usedInExamIds !== undefined) {
+      updatePayload.usedInExamIds = Array.from(
+        new Set(patch.usedInExamIds.map((x) => sanitizeId(x))),
+      ).slice(0, 30);
+    }
+
+    await updateDoc(doc(db, 'questionBank', safeId), updatePayload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteBankQuestion(user: User, questionId: string): Promise<void> {
+  if (!isUserAdmin(user)) {
+    throw new Error('Chỉ tài khoản Admin mới có quyền xóa câu hỏi khỏi Ngân hàng câu.');
+  }
+  const safeId = sanitizeId(questionId);
+  const path = `questionBank/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'questionBank', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function markBankQuestionsUsedInExam(
+  user: User,
+  bankIds: string[],
+  examId: string,
+): Promise<void> {
+  if (!isUserAdmin(user) || bankIds.length === 0) return;
+  const safeExamId = sanitizeId(examId);
+  const uniqueIds = Array.from(new Set(bankIds.map((id) => sanitizeId(id))));
+  for (const bankId of uniqueIds) {
+    const path = `questionBank/${bankId}`;
+    try {
+      const ref = doc(db, 'questionBank', bankId);
+      const snap = await getDoc(ref);
+      if (!snap.exists()) continue;
+      const prevIds = Array.isArray(snap.data().usedInExamIds)
+        ? (snap.data().usedInExamIds as string[])
+        : [];
+      if (prevIds.includes(safeExamId)) continue;
+      const nextIds = [...prevIds, safeExamId].slice(0, 30);
+      await updateDoc(ref, {
+        usedInExamIds: nextIds,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  }
+}
+
 

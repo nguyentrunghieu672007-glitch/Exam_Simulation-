@@ -594,6 +594,84 @@
         "durationSeconds",
         "createdAt"
       ]
+    },
+    "BankQuestion": {
+      "title": "BankQuestion",
+      "description": "Standalone question uploaded directly to the reusable question bank.",
+      "type": "object",
+      "properties": {
+        "part": {
+          "type": "string",
+          "enum": ["I", "II", "III"]
+        },
+        "type": {
+          "type": "string",
+          "enum": ["mcq", "true_false", "short_answer"]
+        },
+        "stem": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 6000
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 350000
+        },
+        "options": {
+          "type": "array"
+        },
+        "correctOption": {
+          "type": "string",
+          "maxLength": 4
+        },
+        "statements": {
+          "type": "array"
+        },
+        "shortAnswer": {
+          "type": "string",
+          "maxLength": 12
+        },
+        "explanation": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "sourceNote": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "usedInExamIds": {
+          "type": "array"
+        },
+        "authorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "part",
+        "type",
+        "stem",
+        "options",
+        "statements",
+        "topic",
+        "authorId",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -672,6 +750,10 @@
     "/classrooms/{classId}/submissions/{submissionId}": {
       "schema": { "$ref": "#/entities/ClassSubmission" },
       "description": "Student exam scores inside a classroom."
+    },
+    "/questionBank/{questionId}": {
+      "schema": { "$ref": "#/entities/BankQuestion" },
+      "description": "Standalone questions uploaded directly by admins to the reusable question bank."
     }
   }
 }

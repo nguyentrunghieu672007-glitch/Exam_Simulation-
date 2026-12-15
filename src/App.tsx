@@ -72,6 +72,9 @@ function MainApp() {
     exam: Exam;
     questions: ExamQuestion[];
   } | null>(null);
+  const [importedBankQuestions, setImportedBankQuestions] = useState<ExamQuestion[] | null>(
+    null,
+  );
   const [answerKeyModalData, setAnswerKeyModalData] = useState<{
     exam: Exam;
     questions: ExamQuestion[];
@@ -768,6 +771,11 @@ function MainApp() {
               setEditingExam({ exam, questions });
               setActiveTab('admin');
             }}
+            onCreateExamFromQuestions={(questions) => {
+              setEditingExam(null);
+              setImportedBankQuestions(questions);
+              setActiveTab('admin');
+            }}
           />
         )}
 
@@ -813,8 +821,10 @@ function MainApp() {
           <AdminExamStudio
             user={user}
             editingExam={editingExam}
+            importedBankQuestions={importedBankQuestions}
             managedExams={[...personalExams, ...cloudExams]}
             onClearEditingExam={() => setEditingExam(null)}
+            onClearImportedBankQuestions={() => setImportedBankQuestions(null)}
             onEditExistingExam={handleEditExam}
             onDeleteExistingExam={handleDeleteExam}
             onRequestSignIn={handleSignIn}
