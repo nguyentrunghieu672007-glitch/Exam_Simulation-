@@ -7,8 +7,6 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   Clock,
   Download,
   ExternalLink,
@@ -16,10 +14,15 @@ import {
   EyeOff,
   FileCheck2,
   FileText,
+  GripVertical,
   LayoutGrid,
   List,
   Maximize2,
+  Minus,
+  PanelRightClose,
+  PanelRightOpen,
   Play,
+  Plus,
   Printer,
   X,
   XCircle,
@@ -80,8 +83,24 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
   const canShowScore = exam.showScoreToStudent !== false;
   const [hasStarted, setHasStarted] = useState<boolean>(() => questions.length === 0);
   const [showPdfPrintModal, setShowPdfPrintModal] = useState(false);
-  const [quickJumpInput, setQuickJumpInput] = useState('');
-  const [quickGridOpen, setQuickGridOpen] = useState(false);
+  const [navWidth, setNavWidth] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('exam_room_nav_width'));
+      if (Number.isFinite(saved) && saved >= 190 && saved <= 440) return saved;
+    } catch {
+      // Ignore storage errors
+    }
+    return 300;
+  });
+  const [navCollapsed, setNavCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('exam_room_nav_collapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [isDraggingNav, setIsDraggingNav] = useState(false);
+  const dragStartRef = React.useRef<{ x: number; width: number } | null>(null);
 
   const totalSeconds = exam.durationMinutes * 60;
 
@@ -107,6 +126,44 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
     }, 1000);
     return () => window.clearInterval(timer);
   }, [submittedResult, hasStarted]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('exam_room_nav_width', String(navWidth));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [navWidth]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('exam_room_nav_collapsed', navCollapsed ? '1' : '0');
+    } catch {
+      // Ignore storage errors
+    }
+  }, [navCollapsed]);
+
+  useEffect(() => {
+    if (!isDraggingNav) return;
+    const handlePointerMove = (e: PointerEvent) => {
+      if (!dragStartRef.current) return;
+      const deltaX = dragStartRef.current.x - e.clientX;
+      const next = Math.min(440, Math.max(190, Math.round(dragStartRef.current.width + deltaX)));
+      setNavWidth(next);
+    };
+    const handlePointerUp = () => {
+      setIsDraggingNav(false);
+      dragStartRef.current = null;
+    };
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+    };
+  }, [isDraggingNav]);
 
   useEffect(() => {
     if (secondsLeft === 0 && hasStarted && !submittedResult) {
@@ -238,25 +295,11 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
     if (idx === -1) return;
     setActiveIndex(idx);
     setMobileNavOpen(false);
-    setQuickGridOpen(false);
     if (viewMode === 'all' || submittedResult) {
       window.setTimeout(() => {
         const el = document.getElementById(`exam-question-${qId}`);
         el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }, 30);
-    }
-  };
-
-  const handleQuickJumpNumberSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const num = Number.parseInt(quickJumpInput.trim(), 10);
-    if (!Number.isFinite(num) || questions.length === 0) return;
-    const byOrder = questions.find((q) => q.order === num);
-    const target =
-      byOrder || questions[Math.min(questions.length - 1, Math.max(0, num - 1))];
-    if (target) {
-      jumpToQuestion(target.id);
-      setQuickJumpInput('');
     }
   };
 
@@ -714,12 +757,25 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
     );
   };
 
-  const renderNavigatorGroup = (title: string, items: ExamQuestion[]) => {
+  const isCompactNav = navWidth <= 240;
+  const isWideNav = navWidth >= 360;
+
+  const renderNavigatorGroup = (title: string, items: ExamQuestion[], forceGrid5 = false) => {
     if (items.length === 0) return null;
+    const gridColsClass = forceGrid5
+      ? 'grid-cols-5 gap-2'
+      : isCompactNav
+        ? 'grid-cols-3 gap-1.5'
+        : isWideNav
+          ? 'grid-cols-6 gap-2'
+          : 'grid-cols-5 gap-2';
+
     return (
-      <div className="space-y-2.5">
-        <div className="text-xs font-semibold text-slate-600">{title}</div>
-        <div className="grid grid-cols-5 gap-2">
+      <div className="space-y-2">
+        <div className="text-xs font-semibold text-slate-600 truncate" title={title}>
+          {title}
+        </div>
+        <div className={`grid ${gridColsClass}`}>
           {items.map((q) => {
             const qIndex = questions.findIndex((item) => item.id === q.id);
             const isCurrent = viewMode === 'single' && activeIndex === qIndex;
@@ -746,9 +802,9 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                 key={q.id}
                 type="button"
                 onClick={() => jumpToQuestion(q.id)}
-                className={`relative h-9 rounded-lg border text-xs font-mono-code font-semibold transition-all flex items-center justify-center ${btnStyle} ${
-                  isCurrent ? 'ring-2 ring-blue-600 ring-offset-2' : ''
-                }`}
+                className={`relative rounded-lg border font-mono-code font-semibold transition-all flex items-center justify-center ${
+                  !forceGrid5 && isCompactNav ? 'h-8 text-[11px]' : 'h-9 text-xs'
+                } ${btnStyle} ${isCurrent ? 'ring-2 ring-blue-600 ring-offset-2' : ''}`}
               >
                 {q.order}
                 {flagged && !submittedResult && (
@@ -1124,10 +1180,10 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
               )
             )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className={`lg:flex lg:items-start ${isDraggingNav ? 'select-none' : ''}`}>
           {/* Left / Main Question Viewport */}
-          <div className="lg:col-span-8 space-y-5">
-            {!submittedResult && (
+          <div className="flex-1 min-w-0 space-y-5">
+            {!submittedResult ? (
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
                   <button
@@ -1156,166 +1212,49 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                   </button>
                 </div>
 
-                {viewMode === 'single' && (
-                  <span className="text-xs font-medium text-slate-500 tabular-nums">
-                    Câu {activeIndex + 1} / {questions.length}
-                  </span>
-                )}
-              </div>
-            )}
-
-            {/* Compact Quick-Jump Mini Bar (Ô chuyển câu nhanh) */}
-            {questions.length > 1 && (
-              <div className="sticky top-[68px] z-20 bg-white/95 backdrop-blur border border-slate-200 rounded-xl px-3 py-2.5 shadow-sm space-y-2">
-                <div className="flex items-center gap-2">
-                  <form
-                    onSubmit={handleQuickJumpNumberSubmit}
-                    className="flex items-center gap-1 shrink-0"
-                  >
-                    <input
-                      type="number"
-                      min={1}
-                      max={questions.length}
-                      value={quickJumpInput}
-                      onChange={(e) => setQuickJumpInput(e.target.value)}
-                      placeholder="Câu #"
-                      aria-label="Nhập số thứ tự câu cần chuyển tới"
-                      className="w-16 px-2 py-1 rounded-md border border-slate-300 bg-slate-50 text-xs font-mono-code font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:bg-white"
-                    />
-                    <button
-                      type="submit"
-                      className="px-2 py-1 rounded-md bg-slate-900 text-white text-xs font-semibold hover:bg-blue-700 transition-colors"
-                    >
-                      Đi
-                    </button>
-                  </form>
-
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      disabled={activeIndex === 0}
-                      onClick={() => {
-                        const nextIdx = Math.max(0, activeIndex - 1);
-                        jumpToQuestion(questions[nextIdx].id);
-                      }}
-                      className="p-1 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-35"
-                      title="Câu trước (Phím ←)"
-                    >
-                      <ChevronLeft className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={activeIndex >= questions.length - 1}
-                      onClick={() => {
-                        const nextIdx = Math.min(questions.length - 1, activeIndex + 1);
-                        jumpToQuestion(questions[nextIdx].id);
-                      }}
-                      className="p-1 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-35"
-                      title="Câu sau (Phím →)"
-                    >
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-
-                  {/* Horizontal compact 1-click number strip */}
-                  <div className="flex-1 flex items-center gap-1 overflow-x-auto py-0.5">
-                    {questions.map((q, idx) => {
-                      const isCurrent = activeIndex === idx;
-                      const answered = isQuestionAnswered(q);
-                      const partial = isQuestionPartial(q);
-                      const flagged = flaggedIds.includes(q.id);
-                      const gradeInfo = submittedResult?.perQuestion[q.id];
-
-                      let chipStyle =
-                        'border-slate-200 bg-white text-slate-700 hover:border-slate-400';
-                      if (submittedResult && canShowScore && gradeInfo) {
-                        chipStyle = gradeInfo.isCorrect
-                          ? 'border-emerald-600 bg-emerald-600 text-white'
-                          : gradeInfo.earnedPoints > 0
-                            ? 'border-amber-500 bg-amber-500 text-white'
-                            : 'border-red-600 bg-red-600 text-white';
-                      } else if (answered) {
-                        chipStyle = 'border-blue-700 bg-blue-700 text-white';
-                      } else if (partial) {
-                        chipStyle = 'border-blue-400 bg-blue-50 text-blue-800';
-                      }
-
-                      return (
-                        <button
-                          key={q.id}
-                          type="button"
-                          onClick={() => jumpToQuestion(q.id)}
-                          className={`relative min-w-[28px] h-7 px-1.5 rounded-md border text-[11px] font-mono-code font-semibold shrink-0 transition-all ${chipStyle} ${
-                            isCurrent ? 'ring-2 ring-blue-600 ring-offset-1' : ''
-                          }`}
-                          title={`Chuyển nhanh tới Câu ${q.order}`}
-                        >
-                          {q.order}
-                          {flagged && !submittedResult && (
-                            <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-amber-500 border border-white" />
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-
+                <div className="flex items-center gap-3">
+                  {viewMode === 'single' && (
+                    <span className="text-xs font-medium text-slate-500 tabular-nums">
+                      Câu {activeIndex + 1} / {questions.length}
+                    </span>
+                  )}
                   <button
                     type="button"
-                    onClick={() => setQuickGridOpen((v) => !v)}
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-xs font-medium shrink-0 transition-colors ${
-                      quickGridOpen
-                        ? 'border-blue-600 bg-blue-50 text-blue-700'
-                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                    }`}
-                    title="Mở/thu gọn ô lưới chuyển nhanh"
+                    onClick={() => setNavCollapsed((v) => !v)}
+                    className="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                    title={
+                      navCollapsed
+                        ? 'Hiện bảng điều hướng câu hỏi'
+                        : 'Ẩn bảng điều hướng để mở rộng khung đề'
+                    }
                   >
-                    <LayoutGrid className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">{quickGridOpen ? 'Thu gọn' : 'Mở ô'}</span>
+                    {navCollapsed ? (
+                      <>
+                        <PanelRightOpen className="w-3.5 h-3.5 text-blue-700" />
+                        <span>Mở bảng điều hướng</span>
+                      </>
+                    ) : (
+                      <>
+                        <PanelRightClose className="w-3.5 h-3.5 text-slate-500" />
+                        <span>Thu gọn bảng câu hỏi</span>
+                      </>
+                    )}
                   </button>
                 </div>
-
-                {quickGridOpen && (
-                  <div className="pt-2 border-t border-slate-100 grid grid-cols-6 sm:grid-cols-10 gap-1.5 max-h-44 overflow-y-auto">
-                    {questions.map((q, idx) => {
-                      const isCurrent = activeIndex === idx;
-                      const answered = isQuestionAnswered(q);
-                      const partial = isQuestionPartial(q);
-                      const flagged = flaggedIds.includes(q.id);
-                      const gradeInfo = submittedResult?.perQuestion[q.id];
-
-                      let chipStyle =
-                        'border-slate-200 bg-white text-slate-700 hover:border-slate-400';
-                      if (submittedResult && canShowScore && gradeInfo) {
-                        chipStyle = gradeInfo.isCorrect
-                          ? 'border-emerald-600 bg-emerald-600 text-white'
-                          : gradeInfo.earnedPoints > 0
-                            ? 'border-amber-500 bg-amber-500 text-white'
-                            : 'border-red-600 bg-red-600 text-white';
-                      } else if (answered) {
-                        chipStyle = 'border-blue-700 bg-blue-700 text-white';
-                      } else if (partial) {
-                        chipStyle = 'border-blue-400 bg-blue-50 text-blue-800';
-                      }
-
-                      return (
-                        <button
-                          key={q.id}
-                          type="button"
-                          onClick={() => jumpToQuestion(q.id)}
-                          className={`relative h-8 rounded-md border text-xs font-mono-code font-semibold transition-all ${chipStyle} ${
-                            isCurrent ? 'ring-2 ring-blue-600 ring-offset-1' : ''
-                          }`}
-                        >
-                          {q.order}
-                          {flagged && !submittedResult && (
-                            <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-amber-500 border border-white" />
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
               </div>
+            ) : (
+              navCollapsed && (
+                <div className="hidden lg:flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setNavCollapsed(false)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <PanelRightOpen className="w-3.5 h-3.5 text-blue-700" />
+                    <span>Mở bảng điều hướng</span>
+                  </button>
+                </div>
+              )
             )}
 
             {submittedResult ? (
@@ -1365,42 +1304,148 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
             )}
           </div>
 
-          {/* Right Sticky Question Navigator */}
-          <aside className="hidden lg:block lg:col-span-4 sticky top-20 bg-white border border-slate-200 rounded-xl p-5 space-y-5">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 className="text-sm font-display font-bold text-slate-900">
-                Bảng điều hướng câu hỏi
-              </h3>
-              <span className="text-xs text-slate-500 tabular-nums">
-                {answeredCount}/{questions.length} đã làm
-              </span>
-            </div>
+          {/* Interactive Drag Resizer + Right Sticky Question Navigator */}
+          {!navCollapsed && (
+            <>
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Kéo để thay đổi độ rộng bảng điều hướng"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  dragStartRef.current = { x: e.clientX, width: navWidth };
+                  setIsDraggingNav(true);
+                }}
+                onDoubleClick={() => setNavWidth(300)}
+                title="Kéo trái/phải để chỉnh độ rộng bảng điều hướng (nhấp đúp để đặt lại)"
+                className="hidden lg:flex w-5 shrink-0 self-stretch items-start justify-center pt-20 cursor-col-resize group select-none"
+              >
+                <div
+                  className={`w-1.5 h-20 rounded-full flex items-center justify-center transition-colors ${
+                    isDraggingNav
+                      ? 'bg-blue-600'
+                      : 'bg-slate-200 group-hover:bg-blue-400'
+                  }`}
+                >
+                  <GripVertical className="w-3 h-3 text-white opacity-0 group-hover:opacity-100 transition-opacity" />
+                </div>
+              </div>
 
-            <div className="space-y-4 max-h-[60vh] overflow-y-auto pr-1">
-              {renderNavigatorGroup('Phần I · Trắc nghiệm ABCD', part1Questions)}
-              {renderNavigatorGroup('Phần II · Đúng / Sai (4 ý)', part2Questions)}
-              {renderNavigatorGroup('Phần III · Trả lời ngắn', part3Questions)}
-            </div>
+              <aside
+                style={{ width: `${navWidth}px` }}
+                className="hidden lg:block shrink-0 sticky top-20 bg-white border border-slate-200 rounded-xl p-4 space-y-4 transition-[padding] duration-150"
+              >
+                {/* Header + Size Controls */}
+                <div className="space-y-2.5 pb-3 border-b border-slate-100">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-display font-bold text-slate-900 truncate">
+                      {isCompactNav ? 'Câu hỏi' : 'Bảng điều hướng'}
+                    </h3>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-xs text-slate-500 tabular-nums">
+                        {answeredCount}/{questions.length}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setNavCollapsed(true)}
+                        className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+                        title="Ẩn bảng điều hướng để mở rộng khung làm bài"
+                      >
+                        <PanelRightClose className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
 
-            <div className="pt-4 border-t border-slate-100 grid grid-cols-2 gap-2 text-xs text-slate-600">
-              <div className="flex items-center gap-2">
-                <span className="w-3.5 h-3.5 rounded bg-blue-700 inline-block" />
-                <span>Đã hoàn thành</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="w-3.5 h-3.5 rounded border border-slate-300 bg-white inline-block" />
-                <span>Chưa làm</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="w-3.5 h-3.5 rounded bg-blue-50 border border-blue-400 inline-block" />
-                <span>Làm một phần (Đ/S)</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="w-3.5 h-3.5 rounded-full bg-amber-500 inline-block" />
-                <span>Đánh dấu xem lại</span>
-              </div>
-            </div>
-          </aside>
+                  {/* Quick Width Adjuster: -, Nhỏ, Vừa, Lớn, + */}
+                  <div className="flex items-center justify-between gap-1 bg-slate-100 p-1 rounded-lg">
+                    <button
+                      type="button"
+                      onClick={() => setNavWidth((w) => Math.max(190, w - 30))}
+                      disabled={navWidth <= 190}
+                      className="p-1 rounded text-slate-600 hover:bg-white hover:text-slate-900 disabled:opacity-35 transition-colors"
+                      title="Thu nhỏ thanh điều hướng"
+                    >
+                      <Minus className="w-3 h-3" />
+                    </button>
+
+                    <div className="flex items-center gap-0.5 flex-1 justify-center">
+                      {(
+                        [
+                          { label: 'Bé', width: 205 },
+                          { label: 'Vừa', width: 300 },
+                          { label: 'To', width: 390 },
+                        ] as const
+                      ).map((preset) => {
+                        const isActive = Math.abs(navWidth - preset.width) <= 25;
+                        return (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={() => setNavWidth(preset.width)}
+                            className={`px-2 py-0.5 rounded text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                              isActive
+                                ? 'bg-white text-blue-700 shadow-sm'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setNavWidth((w) => Math.min(440, w + 30))}
+                      disabled={navWidth >= 440}
+                      className="p-1 rounded text-slate-600 hover:bg-white hover:text-slate-900 disabled:opacity-35 transition-colors"
+                      title="Phóng to thanh điều hướng"
+                    >
+                      <Plus className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-4 max-h-[58vh] overflow-y-auto pr-1">
+                  {renderNavigatorGroup(
+                    isCompactNav ? 'Phần I' : 'Phần I · Trắc nghiệm ABCD',
+                    part1Questions,
+                  )}
+                  {renderNavigatorGroup(
+                    isCompactNav ? 'Phần II' : 'Phần II · Đúng / Sai (4 ý)',
+                    part2Questions,
+                  )}
+                  {renderNavigatorGroup(
+                    isCompactNav ? 'Phần III' : 'Phần III · Trả lời ngắn',
+                    part3Questions,
+                  )}
+                </div>
+
+                <div
+                  className={`pt-3 border-t border-slate-100 grid gap-2 text-[11px] text-slate-600 ${
+                    isCompactNav ? 'grid-cols-1' : 'grid-cols-2'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="w-3 h-3 rounded bg-blue-700 shrink-0 inline-block" />
+                    <span className="truncate">Đã hoàn thành</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="w-3 h-3 rounded border border-slate-300 bg-white shrink-0 inline-block" />
+                    <span className="truncate">Chưa làm</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="w-3 h-3 rounded bg-blue-50 border border-blue-400 shrink-0 inline-block" />
+                    <span className="truncate">Làm một phần</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="w-3 h-3 rounded-full bg-amber-500 shrink-0 inline-block" />
+                    <span className="truncate">Đánh dấu xem lại</span>
+                  </div>
+                </div>
+              </aside>
+            </>
+          )}
         </div>
           </>
         )}
@@ -1423,9 +1468,9 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
               </button>
             </div>
             <div className="space-y-4 flex-1">
-              {renderNavigatorGroup('Phần I · Trắc nghiệm ABCD', part1Questions)}
-              {renderNavigatorGroup('Phần II · Đúng / Sai', part2Questions)}
-              {renderNavigatorGroup('Phần III · Trả lời ngắn', part3Questions)}
+              {renderNavigatorGroup('Phần I · Trắc nghiệm ABCD', part1Questions, true)}
+              {renderNavigatorGroup('Phần II · Đúng / Sai', part2Questions, true)}
+              {renderNavigatorGroup('Phần III · Trả lời ngắn', part3Questions, true)}
             </div>
           </div>
         </div>
