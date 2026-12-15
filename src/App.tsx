@@ -18,6 +18,7 @@ import { AdminExamStudio } from './components/AdminExamStudio';
 import { ClassroomsView } from './components/ClassroomsView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ExamRoom } from './components/ExamRoom';
+import { QuestionBankView } from './components/QuestionBankView';
 import { HistoryView, RevisionBankView } from './components/RevisionAndHistory';
 import { SAMPLE_EXAMS } from './data/sampleExams';
 import { auth, isUserAdmin, signInWithGoogle, signOutUser } from './firebase';
@@ -44,7 +45,7 @@ import type {
 } from './types/exam';
 import { getGradeLabel, getSafePdfHref } from './utils/examParser';
 
-type AppTab = 'library' | 'classes' | 'revision' | 'history' | 'admin';
+type AppTab = 'library' | 'questions' | 'classes' | 'revision' | 'history' | 'admin';
 
 function MainApp() {
   const [user, setUser] = useState<User | null>(null);
@@ -321,6 +322,28 @@ function MainApp() {
     setActiveExamSession({ exam: drillExam, questions });
   };
 
+  const handleStartTopicDrillExam = (
+    title: string,
+    subject: string,
+    questions: ExamQuestion[],
+  ) => {
+    const drillExam: Exam = {
+      id: `topic_drill_${Date.now()}`,
+      title,
+      subject,
+      grade: 'THPTQG',
+      durationMinutes: Math.max(15, questions.length * 3),
+      status: 'published',
+      totalQuestions: questions.length,
+      part1Count: questions.filter((q) => q.part === 'I').length,
+      part2Count: questions.filter((q) => q.part === 'II').length,
+      part3Count: questions.filter((q) => q.part === 'III').length,
+      authorId: user?.uid || 'guest',
+      isSample: true,
+    };
+    setActiveExamSession({ exam: drillExam, questions });
+  };
+
   if (activeExamSession) {
     return (
       <ExamRoom
@@ -335,6 +358,7 @@ function MainApp() {
   const adminFlag = isUserAdmin(user);
   const navItems: Array<{ id: AppTab; label: string }> = [
     { id: 'library', label: 'Kho đề thi' },
+    { id: 'questions', label: 'Ngân hàng câu' },
     { id: 'classes', label: 'Lớp học' },
     { id: 'revision', label: 'Ôn tập sai' },
     { id: 'history', label: 'Lịch sử thi' },
@@ -702,6 +726,19 @@ function MainApp() {
               )}
             </section>
           </div>
+        )}
+
+        {activeTab === 'questions' && (
+          <QuestionBankView
+            exams={allExams}
+            user={user}
+            isAdmin={adminFlag}
+            onStartDrillExam={handleStartTopicDrillExam}
+            onOpenExamInStudio={(exam, questions) => {
+              setEditingExam({ exam, questions });
+              setActiveTab('admin');
+            }}
+          />
         )}
 
         {activeTab === 'classes' && (

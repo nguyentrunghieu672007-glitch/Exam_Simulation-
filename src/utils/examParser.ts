@@ -466,6 +466,7 @@ export function smartParseRawTextLocal(
       );
 
       const missingCount = statements.filter((s) => !s.text).length;
+      const statementsText = statements.map((s) => s.text).join(' ');
       questions.push({
         order: questions.length + 1,
         part: 'II',
@@ -473,6 +474,7 @@ export function smartParseRawTextLocal(
         stem,
         options: [],
         statements,
+        topic: classifyQuestionTopic(stem, statementsText, '', subjectHint),
         hasFigure: /(hình\s*(vẽ|bên|sau|\d)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
         qualityWarning:
           missingCount > 0 ? `Thiếu ${missingCount} mệnh đề Đúng/Sai` : undefined,
@@ -495,6 +497,7 @@ export function smartParseRawTextLocal(
         | '';
 
       const missingOpts = mcqParsed.options.filter((o) => !o.text).length;
+      const optionsText = mcqParsed.options.map((o) => o.text).join(' ');
       questions.push({
         order: questions.length + 1,
         part: 'I',
@@ -503,6 +506,7 @@ export function smartParseRawTextLocal(
         options: mcqParsed.options,
         correctOption,
         statements: [],
+        topic: classifyQuestionTopic(stem, optionsText, '', subjectHint),
         hasFigure: /(hình\s*(vẽ|bên|sau|\d)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
         qualityWarning:
           missingOpts > 0
@@ -535,6 +539,7 @@ export function smartParseRawTextLocal(
         options: [],
         statements: [],
         shortAnswer,
+        topic: classifyQuestionTopic(stem, '', '', subjectHint),
         hasFigure: /(hình\s*(vẽ|bên|sau|\d)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
         qualityWarning: !shortAnswer ? 'Chưa có đáp án trả lời ngắn' : undefined,
       });
@@ -1330,6 +1335,7 @@ export function parseLatexExamLocal(
         return { id, text, isTrue };
       });
 
+      const statementsText = statements.map((s) => s.text).join(' ');
       questions.push({
         order: questions.length + 1,
         part: 'II',
@@ -1338,6 +1344,7 @@ export function parseLatexExamLocal(
         options: [],
         statements,
         explanation,
+        topic: classifyQuestionTopic(stem, statementsText, explanation, subjectHint),
         hasFigure: hasFigure || /(hình\s*(vẽ|bên|sau)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
       });
       continue;
@@ -1367,6 +1374,7 @@ export function parseLatexExamLocal(
         return { key, text };
       });
 
+      const optionsText = options.map((o) => o.text).join(' ');
       questions.push({
         order: questions.length + 1,
         part: 'I',
@@ -1376,6 +1384,7 @@ export function parseLatexExamLocal(
         correctOption,
         statements: [],
         explanation,
+        topic: classifyQuestionTopic(stem, optionsText, explanation, subjectHint),
         hasFigure: hasFigure || /(hình\s*(vẽ|bên|sau)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
       });
       continue;
@@ -1408,6 +1417,7 @@ export function parseLatexExamLocal(
         statements: [],
         shortAnswer,
         explanation,
+        topic: classifyQuestionTopic(stem, '', explanation, subjectHint),
         hasFigure: hasFigure || /(hình\s*(vẽ|bên|sau)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
       });
       continue;
@@ -1424,18 +1434,25 @@ export function parseLatexExamLocal(
       const stem = cleanStemPrefix(
         tfFallback ? normalizedBlock.slice(0, tfFallback.stemEndIndex) : normalizedBlock,
       );
+      const statements = (['a', 'b', 'c', 'd'] as const).map((id) => ({
+        id,
+        text: tfFallback?.statements.find((s) => s.id === id)?.text || '',
+        isTrue: false,
+      }));
       questions.push({
         order: questions.length + 1,
         part: 'II',
         type: 'true_false',
         stem,
         options: [],
-        statements: (['a', 'b', 'c', 'd'] as const).map((id) => ({
-          id,
-          text: tfFallback?.statements.find((s) => s.id === id)?.text || '',
-          isTrue: false,
-        })),
+        statements,
         explanation,
+        topic: classifyQuestionTopic(
+          stem,
+          statements.map((s) => s.text).join(' '),
+          explanation,
+          subjectHint,
+        ),
         hasFigure: hasFigure || /(hình\s*(vẽ|bên|sau)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
       });
     } else if (mcqFallback) {
@@ -1449,6 +1466,12 @@ export function parseLatexExamLocal(
         correctOption: '',
         statements: [],
         explanation,
+        topic: classifyQuestionTopic(
+          stem,
+          mcqFallback.options.map((o) => o.text).join(' '),
+          explanation,
+          subjectHint,
+        ),
         hasFigure: hasFigure || /(hình\s*(vẽ|bên|sau)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
       });
     } else {
@@ -1462,6 +1485,7 @@ export function parseLatexExamLocal(
         statements: [],
         shortAnswer: '',
         explanation,
+        topic: classifyQuestionTopic(stem, '', explanation, subjectHint),
         hasFigure: hasFigure || /(hình\s*(vẽ|bên|sau)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
       });
     }
@@ -1556,5 +1580,205 @@ export function parseBulkLatexSolutions(rawText: string): ParsedBulkSolutionEntr
   }
   return seqEntries;
 }
+
+export const MATH_TOPIC_TAGS = [
+  'Hàm số',
+  'Oxyz',
+  'Tích phân',
+  'Xác suất',
+  'Mũ - Logarit',
+  'Hình học không gian',
+  'Thống kê',
+  'Dãy số & Lượng giác',
+  'Chuyên đề khác',
+] as const;
+
+export type MathTopicTag = (typeof MATH_TOPIC_TAGS)[number];
+
+interface TopicRule {
+  tag: MathTopicTag;
+  patterns: Array<{ rx: RegExp; weight: number }>;
+}
+
+const MATH_TOPIC_RULES: TopicRule[] = [
+  {
+    tag: 'Oxyz',
+    patterns: [
+      { rx: /\bOxyz\b/i, weight: 8 },
+      { rx: /hệ\s*(?:trục\s*)?tọa\s*độ\s*\$?\s*Oxyz/i, weight: 8 },
+      { rx: /vectơ\s*(?:pháp\s*tuyến|chỉ\s*phương)/i, weight: 6 },
+      { rx: /tích\s*có\s*hướng/i, weight: 6 },
+      { rx: /phương\s*trình\s*(?:mặt\s*cầu|mặt\s*phẳng|đường\s*thẳng)/i, weight: 5 },
+      { rx: /mặt\s*cầu\s*\(?\s*S\s*\)?/i, weight: 5 },
+      { rx: /\(\s*-?\d+(?:[.,]\d+)?\s*;\s*-?\d+(?:[.,]\d+)?\s*;\s*-?\d+(?:[.,]\d+)?\s*\)/, weight: 6 },
+      { rx: /\\(?:vec|overrightarrow)\{[A-Za-z]+\}/, weight: 3 },
+      { rx: /\d*x\s*[+-]\s*\d*y\s*[+-]\s*\d*z/, weight: 5 },
+    ],
+  },
+  {
+    tag: 'Tích phân',
+    patterns: [
+      { rx: /tích\s*phân/i, weight: 7 },
+      { rx: /nguyên\s*hàm/i, weight: 7 },
+      { rx: /\\int(?![a-zA-Z])/, weight: 8 },
+      { rx: /diện\s*tích\s*hình\s*phẳng/i, weight: 7 },
+      { rx: /thể\s*tích\s*khối\s*tròn\s*xoay/i, weight: 7 },
+      { rx: /quay\s*quanh\s*trục\s*Ox/i, weight: 6 },
+      { rx: /F\s*\(\s*x\s*\).*?nguyên\s*hàm/i, weight: 6 },
+      { rx: /(?:\\,|\\s)\s*d[xt]\b/, weight: 3 },
+    ],
+  },
+  {
+    tag: 'Xác suất',
+    patterns: [
+      { rx: /xác\s*suất/i, weight: 8 },
+      { rx: /biến\s*cố/i, weight: 6 },
+      { rx: /không\s*gian\s*mẫu/i, weight: 6 },
+      { rx: /xác\s*suất\s*có\s*điều\s*kiện|Bayes/i, weight: 7 },
+      { rx: /P\s*\(\s*[A-Z]\s*(?:\|\s*[A-Z])?\s*\)/, weight: 5 },
+      { rx: /(?:lấy|chọn|rút)\s*ngẫu\s*nhiên/i, weight: 6 },
+      { rx: /gieo\s*(?:xúc\s*xắc|súc\s*sắc|đồng\s*xu)/i, weight: 6 },
+      { rx: /(?:viên\s*bi|tổ\s*hợp|chỉnh\s*hợp|hoán\s*vị)/i, weight: 4 },
+      { rx: /[CA]_\{\d+\}\^\{?\d+\}?|[CA]_\d+\^\d+/, weight: 4 },
+    ],
+  },
+  {
+    tag: 'Hàm số',
+    patterns: [
+      { rx: /cực\s*(?:trị|đại|tiểu)/i, weight: 6 },
+      { rx: /(?:đồng\s*biến|nghịch\s*biến|đơn\s*điệu)/i, weight: 6 },
+      { rx: /tiệm\s*cận/i, weight: 7 },
+      { rx: /bảng\s*biến\s*thiên/i, weight: 6 },
+      { rx: /(?:giá\s*trị\s*(?:lớn|nhỏ)\s*nhất|GTLN|GTNN)/i, weight: 5 },
+      { rx: /tiếp\s*tuyến|tương\s*giao/i, weight: 5 },
+      { rx: /đồ\s*thị\s*(?:của\s*)?hàm\s*số/i, weight: 5 },
+      { rx: /hàm\s*số/i, weight: 4 },
+      { rx: /đạo\s*hàm|f'\s*\(\s*x\s*\)|y'\s*=/i, weight: 5 },
+      { rx: /\\lim_\{/, weight: 4 },
+    ],
+  },
+  {
+    tag: 'Mũ - Logarit',
+    patterns: [
+      { rx: /logarit/i, weight: 7 },
+      { rx: /\\(?:log|ln)(?![a-zA-Z])/, weight: 7 },
+      { rx: /hàm\s*số\s*mũ/i, weight: 6 },
+      { rx: /(?:bất\s*)?phương\s*trình\s*mũ/i, weight: 6 },
+      { rx: /lãi\s*suất|lãi\s*kép/i, weight: 6 },
+      { rx: /\b(?:e|[2-9]|10)\^\{?[a-zA-Z]?x/, weight: 4 },
+    ],
+  },
+  {
+    tag: 'Hình học không gian',
+    patterns: [
+      { rx: /(?:hình|khối)\s*chóp/i, weight: 6 },
+      { rx: /(?:hình|khối)\s*lăng\s*trụ/i, weight: 6 },
+      { rx: /tứ\s*diện/i, weight: 6 },
+      { rx: /thể\s*tích\s*khối\s*(?:chóp|lăng\s*trụ|tứ\s*diện|nón|trụ|cầu|đa\s*diện)/i, weight: 6 },
+      { rx: /góc\s*nhị\s*diện|góc\s*giữa\s*đường\s*thẳng\s*và\s*mặt\s*phẳng/i, weight: 6 },
+      { rx: /\\perp\s*\([A-Z]{3,4}\)/, weight: 5 },
+      { rx: /hình\s*(?:nón|trụ|hộp|lập\s*phương)/i, weight: 5 },
+    ],
+  },
+  {
+    tag: 'Thống kê',
+    patterns: [
+      { rx: /mẫu\s*số\s*liệu(?:\s*ghép\s*nhóm)?/i, weight: 7 },
+      { rx: /phương\s*sai|độ\s*lệch\s*chuẩn/i, weight: 7 },
+      { rx: /tứ\s*phân\s*vị|khoảng\s*tứ\s*phân\s*vị/i, weight: 7 },
+      { rx: /trung\s*vị|khoảng\s*biến\s*thiên|mốt\s*của\s*mẫu/i, weight: 6 },
+    ],
+  },
+  {
+    tag: 'Dãy số & Lượng giác',
+    patterns: [
+      { rx: /cấp\s*số\s*(?:cộng|nhân)/i, weight: 7 },
+      { rx: /công\s*sai|công\s*bội/i, weight: 6 },
+      { rx: /dãy\s*số/i, weight: 5 },
+      { rx: /phương\s*trình\s*lượng\s*giác/i, weight: 7 },
+      { rx: /\\(?:sin|cos|tan|cot)(?![a-zA-Z])/, weight: 4 },
+    ],
+  },
+];
+
+export function classifyQuestionTopic(
+  stem: string,
+  extraText = '',
+  explanation = '',
+  subject = 'Toán',
+): string {
+  const stemSrc = stem || '';
+  const tailSrc = `${extraText || ''} ${explanation || ''}`;
+
+  let bestTag: MathTopicTag | null = null;
+  let bestScore = 0;
+
+  for (const rule of MATH_TOPIC_RULES) {
+    let score = 0;
+    for (const pat of rule.patterns) {
+      if (pat.rx.test(stemSrc)) score += pat.weight * 2;
+      else if (pat.rx.test(tailSrc)) score += pat.weight;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestTag = rule.tag;
+    }
+  }
+
+  if (bestTag && bestScore >= 4) {
+    return bestTag;
+  }
+
+  if (subject && subject !== 'Toán' && subject !== 'Tổng hợp') {
+    return subject;
+  }
+
+  return 'Chuyên đề khác';
+}
+
+export function normalizeTopicTag(rawTopic?: string, subject = 'Toán'): string | null {
+  const trimmed = (rawTopic || '').trim();
+  if (!trimmed) return null;
+
+  const lower = trimmed.toLowerCase();
+  if ((MATH_TOPIC_TAGS as readonly string[]).includes(trimmed)) {
+    return trimmed;
+  }
+
+  // Canonicalize legacy/synonym tags when working with Toán or universal topics
+  if (/oxyz/i.test(lower)) return 'Oxyz';
+  if (/tích\s*phân|nguyên\s*hàm/i.test(lower)) return 'Tích phân';
+  if (/xác\s*suất|tổ\s*hợp/i.test(lower)) return 'Xác suất';
+  if (
+    /hàm\s*số|đạo\s*hàm|cực\s*trị|tiệm\s*cận|lớn\s*nhất|nhỏ\s*nhất|biến\s*thiên/i.test(lower)
+  ) {
+    return 'Hàm số';
+  }
+  if (/mũ|logarit/i.test(lower)) return 'Mũ - Logarit';
+  if (/không\s*gian|đa\s*diện|khối\s*chóp|lăng\s*trụ/i.test(lower)) return 'Hình học không gian';
+  if (/thống\s*kê|số\s*liệu|phương\s*sai|tứ\s*phân\s*vị/i.test(lower)) return 'Thống kê';
+  if (/cấp\s*số|dãy\s*số|lượng\s*giác/i.test(lower)) return 'Dãy số & Lượng giác';
+
+  if (subject && subject !== 'Toán' && subject !== 'Tổng hợp') {
+    return trimmed;
+  }
+  return trimmed;
+}
+
+export function getEffectiveQuestionTopic(
+  question: Pick<ExamQuestion, 'stem' | 'options' | 'statements' | 'explanation' | 'topic'>,
+  subject = 'Toán',
+): string {
+  const normalizedExisting = normalizeTopicTag(question.topic, subject);
+  if (normalizedExisting) return normalizedExisting;
+
+  const extraText = [
+    ...(question.options || []).map((o) => o.text),
+    ...(question.statements || []).map((s) => s.text),
+  ].join(' ');
+
+  return classifyQuestionTopic(question.stem, extraText, question.explanation || '', subject);
+}
+
 
 

@@ -15,6 +15,7 @@ import {
   Plus,
   Printer,
   Save,
+  Tag,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -37,7 +38,9 @@ import type {
 import {
   applyAnswerKeyToQuestions,
   buildExamSummaryCounts,
+  getEffectiveQuestionTopic,
   isValidShortAnswerFormat,
+  MATH_TOPIC_TAGS,
   parseAnswerKeyLocal,
   parseBulkLatexSolutions,
   parseLatexExamLocal,
@@ -268,18 +271,26 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
             })
           : [];
 
+      const stem = (pq.stem || '').trim();
+      const explanation = pq.explanation || '';
+      const resolvedSubject = parsed.subject || subject;
+      const resolvedTopic = getEffectiveQuestionTopic(
+        { stem, options, statements, explanation, topic: pq.topic },
+        resolvedSubject,
+      );
+
       return {
         id: `q_${Date.now()}_${startOrder + i + 1}_${Math.random().toString(36).slice(2, 5)}`,
         order: startOrder + i + 1,
         part: qPart,
         type: qType,
-        stem: (pq.stem || '').trim(),
+        stem,
         options,
         correctOption: qType === 'mcq' ? (pq.correctOption as 'A' | 'B' | 'C' | 'D' | '') || '' : '',
         statements,
         shortAnswer: qType === 'short_answer' ? (pq.shortAnswer || '').slice(0, 4) : '',
-        explanation: pq.explanation || '',
-        topic: pq.topic || '',
+        explanation,
+        topic: resolvedTopic,
         points: qPart === 'II' ? 1.0 : qPart === 'III' ? 0.5 : 0.25,
         qualityWarning: pq.qualityWarning,
       };
@@ -441,6 +452,19 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     }
   };
 
+  const handleAutoTagAllQuestions = () => {
+    if (questions.length === 0) return;
+    setQuestions((prev) =>
+      prev.map((q) => ({
+        ...q,
+        topic: getEffectiveQuestionTopic({ ...q, topic: '' }, subject),
+      })),
+    );
+    setParseStatusMsg(
+      `Đã tự động phân loại & gán nhãn chuyên đề (Hàm số, Oxyz, Tích phân, Xác suất...) cho ${questions.length} câu hỏi.`,
+    );
+  };
+
   const handleDeleteSelected = () => {
     if (selectedIds.length === 0) return;
     const kept = questions.filter((q) => !selectedIds.includes(q.id));
@@ -537,7 +561,10 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     setIsSaving(true);
     setErrorMsg(null);
     try {
-      const normalizedQs = reindexQuestions(questions);
+      const normalizedQs = reindexQuestions(questions).map((q) => ({
+        ...q,
+        topic: q.topic?.trim() || getEffectiveQuestionTopic(q, subject),
+      }));
       const counts = buildExamSummaryCounts(normalizedQs);
       const examMetaPayload = {
         title: examTitle.trim(),
@@ -1155,6 +1182,14 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                     </button>
                     <button
                       type="button"
+                      onClick={handleAutoTagAllQuestions}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                    >
+                      <Tag className="w-3.5 h-3.5 text-blue-700" />
+                      Gán nhãn tự động
+                    </button>
+                    <button
+                      type="button"
                       onClick={handleAutoFilterBroken}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
                     >
@@ -1228,9 +1263,13 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                 {/* Left: Question Context & Answer Key Summary */}
                 <div className="lg:col-span-5 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs text-slate-500">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                       <span className="font-display font-bold text-sm text-slate-900 tabular-nums">
                         Câu {q.order}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="font-semibold text-blue-700">
+                        {getEffectiveQuestionTopic(q, subject)}
                       </span>
                       <span aria-hidden="true">·</span>
                       <span>
@@ -1366,6 +1405,31 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                         <option value="mcq">Phần I · Trắc nghiệm ABCD</option>
                         <option value="true_false">Phần II · Đúng / Sai (4 ý)</option>
                         <option value="short_answer">Phần III · Trả lời ngắn</option>
+                      </select>
+
+                      <select
+                        value={getEffectiveQuestionTopic(q, subject)}
+                        onChange={(e) =>
+                          updateQuestion(q.id, (cur) => ({
+                            ...cur,
+                            topic: e.target.value,
+                          }))
+                        }
+                        aria-label={`Chủ đề Câu ${q.order}`}
+                        className="px-2.5 py-1 rounded-md border border-blue-200 bg-blue-50/70 text-xs font-semibold text-blue-800"
+                      >
+                        {!MATH_TOPIC_TAGS.includes(
+                          getEffectiveQuestionTopic(q, subject) as (typeof MATH_TOPIC_TAGS)[number],
+                        ) && (
+                          <option value={getEffectiveQuestionTopic(q, subject)}>
+                            {getEffectiveQuestionTopic(q, subject)}
+                          </option>
+                        )}
+                        {MATH_TOPIC_TAGS.map((tag) => (
+                          <option key={tag} value={tag}>
+                            {tag}
+                          </option>
+                        ))}
                       </select>
 
                       {issues.length > 0 && (
