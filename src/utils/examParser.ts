@@ -730,17 +730,31 @@ export async function compressQuestionImage(file: File): Promise<string> {
     reader.readAsDataURL(file);
   });
   const img = await loadImage(dataUrl);
-  const maxDim = 840;
-  const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+  let maxDim = 840;
+  for (const quality of [0.86, 0.72, 0.58]) {
+    const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.width * scale));
+    canvas.height = Math.max(1, Math.round(img.height * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return dataUrl;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const out = canvas.toDataURL('image/jpeg', quality);
+    if (out.length <= 340000) return out;
+    maxDim = Math.round(maxDim * 0.8);
+  }
+  const fallbackScale = Math.min(1, 560 / Math.max(img.width, img.height));
   const canvas = document.createElement('canvas');
-  canvas.width = Math.round(img.width * scale);
-  canvas.height = Math.round(img.height * scale);
+  canvas.width = Math.max(1, Math.round(img.width * fallbackScale));
+  canvas.height = Math.max(1, Math.round(img.height * fallbackScale));
   const ctx = canvas.getContext('2d');
   if (!ctx) return dataUrl;
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL('image/jpeg', 0.86);
+  return canvas.toDataURL('image/jpeg', 0.5);
 }
 
 export function buildExamSummaryCounts(questions: ExamQuestion[]) {

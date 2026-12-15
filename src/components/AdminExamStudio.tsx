@@ -8,6 +8,7 @@ import {
   Eye,
   FileText,
   Filter,
+  ImagePlus,
   KeyRound,
   Layers,
   ListChecks,
@@ -18,6 +19,7 @@ import {
   Tag,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { isUserAdmin } from '../firebase';
@@ -38,6 +40,7 @@ import type {
 import {
   applyAnswerKeyToQuestions,
   buildExamSummaryCounts,
+  compressQuestionImage,
   getEffectiveQuestionTopic,
   isValidShortAnswerFormat,
   MATH_TOPIC_TAGS,
@@ -76,30 +79,27 @@ const LATEX_QUICK_SNIPPETS: Array<{ label: string; snippet: string }> = [
   { label: 'ℝ', snippet: '\\mathbb{R}' },
 ];
 
-const SAMPLE_LATEX_EXAM_TEXT = `% Mẫu đề LaTeX (hỗ trợ chuẩn ex_test & LaTeX phổ thông)
+const SAMPLE_LATEX_EXAM_TEXT = `% Mẫu đề LaTeX (chỉ cần nội dung câu hỏi; đáp án & lời giải nhập ở phần bên dưới)
 \\begin{ex}
 Cho hàm số $y = \\dfrac{2x-1}{x+1}$. Tiệm cận đứng của đồ thị hàm số là đường thẳng có phương trình:
 \\choice
-{\\True $x = -1$}
+{$x = -1$}
 {$x = 2$}
 {$y = 2$}
 {$y = -1$}
-\\loigiai{Nghiệm của mẫu thức $x + 1 = 0 \\Leftrightarrow x = -1$ là tiệm cận đứng của đồ thị hàm số.}
 \\end{ex}
 
 \\begin{ex}
 Cho hình chóp $S.ABCD$ có đáy $ABCD$ là hình vuông cạnh $a$, $SA \\perp (ABCD)$ và $SA = a\\sqrt{3}$. Xét tính đúng sai của các mệnh đề sau:
 \\choiceTF
-{\\True $BC \\perp (SAB)$}
-{\\True Thể tích khối chóp $S.ABCD$ bằng $\\dfrac{a^3\\sqrt{3}}{3}$}
+{$BC \\perp (SAB)$}
+{Thể tích khối chóp $S.ABCD$ bằng $\\dfrac{a^3\\sqrt{3}}{3}$}
 {Góc giữa $SC$ và mặt phẳng $(ABCD)$ bằng $45^\\circ$}
 {Khoảng cách từ $A$ đến mặt phẳng $(SBC)$ bằng $\\dfrac{a}{2}$}
 \\end{ex}
 
 \\begin{ex}
 Tính tích phân $I = \\int_0^2 (3x^2 + 2x)\\,dx$.
-\\shortans{$12$}
-\\loigiai{$I = \\left.(x^3 + x^2)\\right|_0^2 = 8 + 4 = 12$.}
 \\end{ex}`;
 
 const SAMPLE_BULK_SOLUTIONS_TEXT = `Câu 1: Ta có mẫu thức $x + 1 = 0 \\Leftrightarrow x = -1$. Khi $x \\to -1^+$ thì $y \\to -\\infty$ nên tiệm cận đứng là $x = -1$.
@@ -205,6 +205,20 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
       const sep = prev && !prev.endsWith(' ') && !prev.endsWith('\n') ? ' ' : '';
       return { ...cur, explanation: `${prev}${sep}${snippet}` };
     });
+  };
+
+  const handleAttachQuestionImage = async (qId: string, file: File) => {
+    if (!file.type.startsWith('image/')) {
+      setErrorMsg('Vui lòng chọn tệp hình ảnh hợp lệ (PNG, JPG, WEBP...).');
+      return;
+    }
+    setErrorMsg(null);
+    try {
+      const compressed = await compressQuestionImage(file);
+      updateQuestion(qId, (cur) => ({ ...cur, imageUrl: compressed }));
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể chèn ảnh cho câu hỏi.');
+    }
   };
 
   const handleUploadLatexFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -332,7 +346,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     const shouldAppend = appendOnParse && questions.length > 0;
     normalizeParsedIntoQuestions(parsed, shouldAppend);
     setParseStatusMsg(
-      `${shouldAppend ? 'Đã nối thêm' : 'Đã tạo'} ${parsed.questions.length} câu hỏi từ mã LaTeX (tự động nhận diện công thức Toán, đáp án \\True và \\loigiai).`,
+      `${shouldAppend ? 'Đã nối thêm' : 'Đã tạo'} ${parsed.questions.length} câu hỏi từ mã LaTeX. Hãy chọn đáp án, chèn ảnh minh họa (nếu có) và nhập lời giải LaTeX ở bên dưới.`,
     );
   };
 
@@ -809,10 +823,10 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
         <div className="pt-5 border-t border-slate-100 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="text-xs font-semibold text-slate-700">
-              Mã nguồn đề thi LaTeX (\begin&#123;ex&#125; ... \choice / \choiceTF / \shortans ... \loigiai&#123;...&#125; \end&#123;ex&#125;)
+              Mã nguồn đề thi LaTeX (\begin&#123;ex&#125; ... \choice / \choiceTF ... \end&#123;ex&#125;)
             </label>
             <span className="text-xs text-slate-500">
-              Hỗ trợ tự động tách câu hỏi, đáp án \True và lời giải \loigiai
+              Chỉ cần dán đề bài &amp; lựa chọn; đáp án, ảnh minh họa và lời giải LaTeX chỉnh ở bên dưới
             </span>
           </div>
 
@@ -820,7 +834,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
             value={rawLatex}
             onChange={(e) => setRawLatex(e.target.value)}
             rows={8}
-            placeholder="Dán mã nguồn LaTeX của đề thi vào đây (\begin{ex} ... \choice ... \loigiai{...} \end{ex})..."
+            placeholder="Dán mã nguồn LaTeX của đề thi vào đây (\begin{ex} ... \choice ... \end{ex})..."
             className="w-full rounded-xl border border-slate-300 bg-slate-50/50 focus:bg-white p-4 font-mono-code text-xs sm:text-sm text-slate-800 leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-600 transition-colors"
           />
 
@@ -1285,11 +1299,20 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                     </span>
                   </div>
 
-                  <div className="text-sm text-slate-800 leading-relaxed bg-slate-50/70 rounded-lg p-3.5 border border-slate-200/80">
+                  <div className="text-sm text-slate-800 leading-relaxed bg-slate-50/70 rounded-lg p-3.5 border border-slate-200/80 space-y-3">
                     {q.stem.trim() ? (
                       <MathText text={q.stem} />
                     ) : (
                       <span className="text-slate-400 italic">Chưa nhập nội dung đề bài</span>
+                    )}
+                    {q.imageUrl && (
+                      <div className="pt-2 border-t border-slate-200/70">
+                        <img
+                          src={q.imageUrl}
+                          alt={`Hình minh họa Câu ${q.order}`}
+                          className="max-h-52 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
+                        />
+                      </div>
                     )}
                   </div>
                 </div>
@@ -1370,6 +1393,20 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                 <article
                   key={q.id}
                   id={`studio-question-${q.id}`}
+                  onPaste={(e) => {
+                    const items = e.clipboardData?.items;
+                    if (!items) return;
+                    for (const item of Array.from(items)) {
+                      if (item.type.startsWith('image/')) {
+                        const file = item.getAsFile();
+                        if (file) {
+                          e.preventDefault();
+                          void handleAttachQuestionImage(q.id, file);
+                          break;
+                        }
+                      }
+                    }
+                  }}
                   className={`border rounded-xl p-5 sm:p-6 space-y-4 transition-colors ${
                     issues.length > 0
                       ? 'border-amber-300 bg-amber-50/15'
@@ -1440,6 +1477,21 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer transition-colors whitespace-nowrap shrink-0">
+                        <ImagePlus className="w-3.5 h-3.5 text-blue-700" />
+                        <span>{q.imageUrl ? 'Đổi ảnh' : 'Chèn ảnh'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) void handleAttachQuestionImage(q.id, f);
+                            e.target.value = '';
+                          }}
+                          className="hidden"
+                        />
+                      </label>
+
                       <button
                         type="button"
                         onClick={() =>
@@ -1449,7 +1501,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                               : [...prev, q.id],
                           )
                         }
-                        className="px-2.5 py-1.5 rounded-md border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        className="px-2.5 py-1.5 rounded-md border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
                       >
                         {showMathPreview ? 'Sửa mã LaTeX' : 'Xem công thức'}
                       </button>
@@ -1463,7 +1515,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                               : [...prev, q.id],
                           )
                         }
-                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border text-xs font-medium transition-colors ${
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                           q.explanation?.trim()
                             ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                             : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
@@ -1500,9 +1552,48 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                         updateQuestion(q.id, (cur) => ({ ...cur, stem: e.target.value }))
                       }
                       rows={2}
-                      placeholder="Nhập nội dung câu hỏi (hỗ trợ công thức LaTeX $...$)..."
+                      placeholder="Nhập nội dung câu hỏi (hỗ trợ công thức LaTeX $...$ và dán trực tiếp ảnh Ctrl+V)..."
                       className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 font-mono-code text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                     />
+                  )}
+
+                  {/* Attached Question Image Preview & Controls */}
+                  {q.imageUrl && (
+                    <div className="flex flex-col sm:flex-row sm:items-start gap-4 p-3.5 rounded-lg border border-slate-200 bg-slate-50/60">
+                      <div className="bg-white border border-slate-200 rounded-md p-2 max-w-sm">
+                        <img
+                          src={q.imageUrl}
+                          alt={`Hình minh họa Câu ${q.order}`}
+                          className="max-h-52 w-auto max-w-full object-contain mx-auto"
+                        />
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer transition-colors whitespace-nowrap shrink-0">
+                          <ImagePlus className="w-3.5 h-3.5 text-blue-700" />
+                          <span>Thay ảnh khác</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) void handleAttachQuestionImage(q.id, f);
+                              e.target.value = '';
+                            }}
+                            className="hidden"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateQuestion(q.id, (cur) => ({ ...cur, imageUrl: '' }))
+                          }
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md border border-red-200 bg-white text-xs font-semibold text-red-600 hover:bg-red-50 transition-colors whitespace-nowrap shrink-0"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          <span>Xóa ảnh</span>
+                        </button>
+                      </div>
+                    </div>
                   )}
 
                   {/* Type-specific strict form editor */}
