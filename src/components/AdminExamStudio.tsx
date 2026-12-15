@@ -5,24 +5,24 @@ import {
   Check,
   CheckCircle2,
   Code2,
+  Eye,
   FileText,
   Filter,
   KeyRound,
   Layers,
+  ListChecks,
   Play,
   Plus,
   Printer,
   Save,
   Trash2,
   Upload,
-  Wand2,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
 import { isUserAdmin } from '../firebase';
 import {
   saveExamWithQuestions,
   syncAndRegradeExamAssignmentsAndSubmissions,
-  uploadExamPdfFile,
   type RegradeResultSummary,
 } from '../services/firestoreService';
 import type {
@@ -37,11 +37,10 @@ import type {
 import {
   applyAnswerKeyToQuestions,
   buildExamSummaryCounts,
-  getSafePdfHref,
   isValidShortAnswerFormat,
   parseAnswerKeyLocal,
+  parseBulkLatexSolutions,
   parseLatexExamLocal,
-  smartParseRawTextLocal,
 } from '../utils/examParser';
 import { ExamPdfPrintModal } from './ExamPdfPrintModal';
 import { MathText } from './MathText';
@@ -59,6 +58,8 @@ interface AdminExamStudioProps {
   onPreviewInExamRoom: (exam: Exam, questions: ExamQuestion[]) => void;
 }
 
+type StudioWorkbenchTab = 'questions' | 'solutions';
+
 const LATEX_QUICK_SNIPPETS: Array<{ label: string; snippet: string }> = [
   { label: '$...$', snippet: '$ $' },
   { label: '$$...$$', snippet: '\n$$\n\n$$' },
@@ -71,49 +72,6 @@ const LATEX_QUICK_SNIPPETS: Array<{ label: string; snippet: string }> = [
   { label: 'Hệ PT', snippet: '\\heva{ & \\\\ & }' },
   { label: 'ℝ', snippet: '\\mathbb{R}' },
 ];
-
-const SAMPLE_MESSY_EXAM_TEXT = `SỞ GIÁO DỤC VÀ ĐÀO TẠO HÀ NỘI
-KỲ THI THỬ TỐT NGHIỆP THPT NĂM 2026
-Môn thi: TOÁN - Mã đề 108
-Thời gian làm bài: 90 phút, không kể thời gian phát đề
-Họ và tên thí sinh: ............................................. Số báo danh: .....................
-Trang 1/3
-
-PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn.
-Câu 1. Cho hàm số $y = x^3 - 3x + 2$. Điểm cực đại của hàm số là:
-A. $x = -1$
-B. $x = 1$
-C. $x = 0$
-D. $x = 2$
-
-Câu 2. Trong không gian $Oxyz$, cho mặt cầu $(S): (x-1)^2 + (y+2)^2 + z^2 = 9$. Bán kính của mặt cầu $(S)$ bằng:
-A. $9$
-B. $3$
-C. $6$
-D. $\\sqrt{3}$
-
-Câu 2. Trong không gian $Oxyz$, cho mặt cầu $(S): (x-1)^2 + (y+2)^2 + z^2 = 9$. Bán kính của mặt cầu $(S)$ bằng:
-A. $9$
-B. $3$
-C. $6$
-D. $\\sqrt{3}$
-
-PHẦN II. Câu trắc nghiệm đúng sai.
-Câu 3. Cho hàm số $f(x) = \\dfrac{2x-1}{x+1}$. Xét tính đúng sai của các mệnh đề sau:
-a) Tập xác định của hàm số là $D = \\mathbb{R} \\setminus \\{-1\\}$.
-b) Đồ thị hàm số có tiệm cận ngang là đường thẳng $y = 2$.
-c) Hàm số nghịch biến trên từng khoảng xác định.
-d) Giao điểm của đồ thị với trục tung là điểm $M(0; 1)$.
-
-PHẦN III. Câu trắc nghiệm trả lời ngắn.
-Câu 4. Một vật chuyển động với vận tốc $v(t) = 3t^2 + 2t$ (m/s). Tính quãng đường vật đi được trong khoảng thời gian từ $t = 0$ đến $t = 2$ giây. Đáp số: 12
-
-Trang 2/3
---- HẾT ---
-Thí sinh không được sử dụng tài liệu. Giám thị không giải thích gì thêm.
-
-BẢNG ĐÁP ÁN
-1.A  2.B  3.ĐĐSS  4.12`;
 
 const SAMPLE_LATEX_EXAM_TEXT = `% Mẫu đề LaTeX (hỗ trợ chuẩn ex_test & LaTeX phổ thông)
 \\begin{ex}
@@ -141,6 +99,12 @@ Tính tích phân $I = \\int_0^2 (3x^2 + 2x)\\,dx$.
 \\loigiai{$I = \\left.(x^3 + x^2)\\right|_0^2 = 8 + 4 = 12$.}
 \\end{ex}`;
 
+const SAMPLE_BULK_SOLUTIONS_TEXT = `Câu 1: Ta có mẫu thức $x + 1 = 0 \\Leftrightarrow x = -1$. Khi $x \\to -1^+$ thì $y \\to -\\infty$ nên tiệm cận đứng là $x = -1$.
+Câu 2:
+a) Đúng vì $BC \\perp AB$ và $BC \\perp SA \\Rightarrow BC \\perp (SAB)$.
+b) Đúng vì $V = \\dfrac{1}{3} S_{ABCD} \\cdot SA = \\dfrac{a^3\\sqrt{3}}{3}$.
+Câu 3: $I = \\left.(x^3 + x^2)\\right|_0^2 = (8 + 4) - 0 = 12$.`;
+
 const SUBJECT_OPTIONS = [
   'Toán',
   'Vật lí',
@@ -164,7 +128,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
 }) => {
   const adminFlag = isUserAdmin(user);
 
-  const [rawText, setRawText] = useState('');
+  const [rawLatex, setRawLatex] = useState('');
   const [filteredNoise, setFilteredNoise] = useState<string[]>([]);
   const [showNoiseLog, setShowNoiseLog] = useState(false);
 
@@ -175,18 +139,16 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
   const [description, setDescription] = useState('');
   const [durationMinutes, setDurationMinutes] = useState(90);
   const [status, setStatus] = useState<ExamStatus>('published');
-  const [pdfUrl, setPdfUrl] = useState('');
-  const [pdfFileName, setPdfFileName] = useState('');
-  const [uploadingPdf, setUploadingPdf] = useState(false);
   const [showScoreToStudent, setShowScoreToStudent] = useState(true);
 
   const [questions, setQuestions] = useState<ExamQuestion[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [workbenchTab, setWorkbenchTab] = useState<StudioWorkbenchTab>('questions');
   const [filterType, setFilterType] = useState<'all' | 'I' | 'II' | 'III' | 'issues'>('all');
   const [previewMathIds, setPreviewMathIds] = useState<string[]>([]);
+  const [expandedExplanationIds, setExpandedExplanationIds] = useState<string[]>([]);
 
   const [appendOnParse, setAppendOnParse] = useState(false);
-  const [expandedExplanationIds, setExpandedExplanationIds] = useState<string[]>([]);
   const [parseStatusMsg, setParseStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -195,12 +157,18 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     includeAnswers: boolean;
   }>({ open: false, includeAnswers: false });
 
-  // Answer Key Importer State
+  // Quick Answer Key Importer (collapsible)
+  const [showAnswerKeyDrawer, setShowAnswerKeyDrawer] = useState(false);
   const [answerKeyText, setAnswerKeyText] = useState('');
   const [answerNumberingMode, setAnswerNumberingMode] = useState<
     'smart' | 'per_part' | 'continuous'
   >('smart');
   const [answerKeyStatus, setAnswerKeyStatus] = useState<string | null>(null);
+
+  // Bulk LaTeX Solutions Importer (collapsible)
+  const [showBulkSolutionDrawer, setShowBulkSolutionDrawer] = useState(false);
+  const [bulkSolutionsText, setBulkSolutionsText] = useState('');
+  const [bulkSolutionsStatus, setBulkSolutionsStatus] = useState<string | null>(null);
 
   useEffect(() => {
     if (!editingExam) return;
@@ -212,38 +180,20 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     setDescription(ex.description || '');
     setDurationMinutes(ex.durationMinutes || 90);
     setStatus(ex.status || 'published');
-    setPdfUrl(ex.pdfUrl || '');
-    setPdfFileName(ex.pdfFileName || '');
     setShowScoreToStudent(ex.showScoreToStudent !== false);
     setQuestions(qs);
     setExpandedExplanationIds(qs.map((q) => q.id));
     setParseStatusMsg(
-      `Đã mở đề "${ex.title}" (${qs.length} câu). Bạn có thể gắn hoặc chỉnh sửa lời giải LaTeX cho từng câu rồi lưu cập nhật.`,
+      `Đã mở đề "${ex.title}" (${qs.length} câu). Bạn có thể sửa đề, đáp án hoặc gửi lời giải LaTeX cho từng câu rồi lưu cập nhật.`,
     );
     setErrorMsg(null);
   }, [editingExam]);
 
-  const handleAttachPdfFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
-      setErrorMsg('Vui lòng chọn tệp định dạng .pdf.');
-      return;
-    }
-    setErrorMsg(null);
-    setUploadingPdf(true);
-    try {
-      const uid = user?.uid || 'local';
-      const uploaded = await uploadExamPdfFile(file, uid);
-      setPdfUrl(uploaded.pdfUrl);
-      setPdfFileName(uploaded.pdfFileName);
-      setParseStatusMsg(`Đã đính kèm file PDF "${uploaded.pdfFileName}" để học sinh tải trước khi làm bài.`);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể đính kèm file PDF.');
-    } finally {
-      setUploadingPdf(false);
-    }
+  const reindexQuestions = (list: ExamQuestion[]): ExamQuestion[] =>
+    list.map((q, idx) => ({ ...q, order: idx + 1 }));
+
+  const updateQuestion = (qId: string, updater: (q: ExamQuestion) => ExamQuestion) => {
+    setQuestions((prev) => prev.map((q) => (q.id === qId ? updater(q) : q)));
   };
 
   const appendLatexSnippetToExplanation = (qId: string, snippet: string) => {
@@ -254,40 +204,14 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     });
   };
 
-  const handleApplyAnswerKeyLocal = () => {
-    if (questions.length === 0) {
-      setErrorMsg('Hãy tạo hoặc thêm câu hỏi trước khi nạp đáp án.');
-      return;
-    }
-    if (!answerKeyText.trim()) {
-      setErrorMsg('Vui lòng dán nội dung bảng đáp án.');
-      return;
-    }
-    setErrorMsg(null);
-    const entries = parseAnswerKeyLocal(answerKeyText);
-    if (entries.length === 0) {
-      setErrorMsg('Không nhận diện được cặp câu/đáp án từ văn bản. Vui lòng kiểm tra lại định dạng (ví dụ: 1.A 2.B · 1. ĐĐSS · 1. -1,5).');
-      return;
-    }
-    const { updated, matchedCount } = applyAnswerKeyToQuestions(
-      questions,
-      entries,
-      answerNumberingMode,
-    );
-    setQuestions(updated);
-    setAnswerKeyStatus(
-      `Đã khớp và cập nhật đáp án cho ${matchedCount}/${questions.length} câu hỏi.`,
-    );
-  };
-
   const handleUploadLatexFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
     setErrorMsg(null);
 
-    const fileArr = Array.from(files).filter((f) => /\.(tex|txt)$/i.test(f.name));
+    const fileArr = Array.from(files).filter((f) => /\.tex$/i.test(f.name));
     if (fileArr.length === 0) {
-      setErrorMsg('Vui lòng chọn tệp định dạng .tex hoặc .txt.');
+      setErrorMsg('Vui lòng chọn tệp mã nguồn LaTeX định dạng .tex.');
       e.target.value = '';
       return;
     }
@@ -295,12 +219,12 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     try {
       const contents = await Promise.all(fileArr.map((f) => f.text()));
       const joined = contents.join('\n\n');
-      setRawText((prev) => (prev.trim() ? `${prev}\n\n${joined}` : joined));
+      setRawLatex((prev) => (prev.trim() ? `${prev}\n\n${joined}` : joined));
       setParseStatusMsg(
-        `Đã nạp ${fileArr.length} file LaTeX (.tex/.txt) vào khung nhập liệu. Bấm "Tạo câu từ mã LaTeX" để dựng đề.`,
+        `Đã nạp ${fileArr.length} tệp LaTeX (.tex) vào khung nhập liệu. Bấm "Tạo câu hỏi từ mã LaTeX" để dựng đề.`,
       );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể đọc tệp .tex/.txt đã chọn.');
+      setErrorMsg(err instanceof Error ? err.message : 'Không thể đọc tệp .tex đã chọn.');
       setParseStatusMsg(null);
     } finally {
       e.target.value = '';
@@ -381,36 +305,85 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     setSelectedIds([]);
   };
 
-  const handleInstantLocalParse = () => {
-    if (!rawText.trim()) {
-      setErrorMsg('Vui lòng dán nội dung văn bản đề thi để tách lọc nhanh.');
-      return;
-    }
-    setErrorMsg(null);
-    const parsed = smartParseRawTextLocal(rawText, subject, grade);
-    normalizeParsedIntoQuestions(parsed, appendOnParse && questions.length > 0);
-    setParseStatusMsg(
-      `${appendOnParse && questions.length > 0 ? 'Đã thêm' : 'Đã tách được'} ${parsed.questions.length} câu hỏi và tự lọc bỏ ${parsed.filteredNoise.length} dòng tiêu đề/nhiễu/trùng.`,
-    );
-  };
-
   const handleCreateFromLatex = () => {
-    if (!rawText.trim()) {
-      setErrorMsg('Vui lòng dán mã nguồn / mẫu đề LaTeX vào ô văn bản phía trên trước.');
+    if (!rawLatex.trim()) {
+      setErrorMsg('Vui lòng dán mã nguồn LaTeX vào khung nhập liệu trước khi tạo câu hỏi.');
       return;
     }
     setErrorMsg(null);
-    const parsed = parseLatexExamLocal(rawText, subject, grade);
+    const parsed = parseLatexExamLocal(rawLatex, subject, grade);
     if (parsed.questions.length === 0) {
       setErrorMsg(
-        'Không tìm thấy câu hỏi dạng \\begin{ex}...\\end{ex} hoặc Câu 1... trong nội dung LaTeX. Hãy kiểm tra lại cú pháp hoặc thử nút "Tách lọc văn bản nhanh".',
+        'Không tìm thấy câu hỏi dạng \\begin{ex}...\\end{ex} hoặc cấu trúc LaTeX hợp lệ. Bấm "Nạp mẫu LaTeX (.tex)" để xem cú pháp chuẩn.',
       );
       return;
     }
     const shouldAppend = appendOnParse && questions.length > 0;
     normalizeParsedIntoQuestions(parsed, shouldAppend);
     setParseStatusMsg(
-      `${shouldAppend ? 'Đã nối thêm' : 'Đã tạo'} ${parsed.questions.length} câu hỏi từ mã LaTeX (giữ nguyên công thức Toán, đáp án \\True và \\loigiai).`,
+      `${shouldAppend ? 'Đã nối thêm' : 'Đã tạo'} ${parsed.questions.length} câu hỏi từ mã LaTeX (tự động nhận diện công thức Toán, đáp án \\True và \\loigiai).`,
+    );
+  };
+
+  const handleApplyAnswerKeyLocal = () => {
+    if (questions.length === 0) {
+      setErrorMsg('Hãy tạo câu hỏi từ mã LaTeX trước khi nạp đáp án.');
+      return;
+    }
+    if (!answerKeyText.trim()) {
+      setErrorMsg('Vui lòng dán nội dung bảng đáp án.');
+      return;
+    }
+    setErrorMsg(null);
+    const entries = parseAnswerKeyLocal(answerKeyText);
+    if (entries.length === 0) {
+      setErrorMsg(
+        'Không nhận diện được cặp câu/đáp án. Ví dụ hợp lệ: 1.A 2.B · PHẦN II 1. Đ-S-Đ-Đ · PHẦN III 1. -1,5.',
+      );
+      return;
+    }
+    const { updated, matchedCount } = applyAnswerKeyToQuestions(
+      questions,
+      entries,
+      answerNumberingMode,
+    );
+    setQuestions(updated);
+    setAnswerKeyStatus(`Đã cập nhật đáp án cho ${matchedCount}/${questions.length} câu hỏi.`);
+  };
+
+  const handleApplyBulkSolutions = () => {
+    if (questions.length === 0) {
+      setErrorMsg('Hãy tạo câu hỏi trước khi gửi lời giải hàng loạt.');
+      return;
+    }
+    if (!bulkSolutionsText.trim()) {
+      setErrorMsg('Vui lòng dán danh sách lời giải LaTeX theo từng câu.');
+      return;
+    }
+    setErrorMsg(null);
+    const parsed = parseBulkLatexSolutions(bulkSolutionsText);
+    if (parsed.length === 0) {
+      setErrorMsg(
+        'Không nhận diện được lời giải theo từng câu. Hãy đánh dấu dạng "Câu 1: ...", "Câu 2: ..." hoặc các khối \\loigiai{...}.',
+      );
+      return;
+    }
+
+    const byOrder = new Map<number, string>();
+    parsed.forEach((item) => byOrder.set(item.questionNumber, item.explanation));
+
+    let matched = 0;
+    setQuestions((prev) =>
+      prev.map((q) => {
+        const hit = byOrder.get(q.order);
+        if (!hit) return q;
+        matched += 1;
+        return { ...q, explanation: hit };
+      }),
+    );
+    setExpandedExplanationIds(questions.map((q) => q.id));
+    setBulkSolutionsStatus(
+      `Đã gắn lời giải LaTeX cho ${matched}/${questions.length} câu hỏi.`,
     );
   };
 
@@ -444,8 +417,10 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     [questions],
   );
 
-  const reindexQuestions = (list: ExamQuestion[]): ExamQuestion[] =>
-    list.map((q, idx) => ({ ...q, order: idx + 1 }));
+  const solvedCount = useMemo(
+    () => questions.filter((q) => Boolean(q.explanation?.trim())).length,
+    [questions],
+  );
 
   const handleAutoFilterBroken = () => {
     const removed: string[] = [];
@@ -471,7 +446,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     const kept = questions.filter((q) => !selectedIds.includes(q.id));
     setFilteredNoise((prev) => [
       ...prev,
-      `Admin đã lọc bỏ thủ công ${selectedIds.length} câu hỏi.`,
+      `Admin đã xóa thủ công ${selectedIds.length} câu hỏi.`,
     ]);
     setQuestions(reindexQuestions(kept));
     setSelectedIds([]);
@@ -505,13 +480,11 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
             ]
           : [],
       shortAnswer: '',
+      explanation: '',
       points: part === 'II' ? 1.0 : part === 'III' ? 0.5 : 0.25,
     };
     setQuestions((prev) => [...prev, newQ]);
-  };
-
-  const updateQuestion = (qId: string, updater: (q: ExamQuestion) => ExamQuestion) => {
-    setQuestions((prev) => prev.map((q) => (q.id === qId ? updater(q) : q)));
+    setExpandedExplanationIds((prev) => [...prev, newQ.id]);
   };
 
   const changeQuestionType = (qId: string, newType: QuestionType) => {
@@ -561,12 +534,6 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
       return;
     }
 
-    const trimmedPdf = pdfUrl.trim();
-    if (trimmedPdf && !getSafePdfHref(trimmedPdf)) {
-      setErrorMsg('Đường dẫn PDF cần bắt đầu bằng https://, http:// hoặc tải file .pdf hợp lệ.');
-      return;
-    }
-
     setIsSaving(true);
     setErrorMsg(null);
     try {
@@ -582,8 +549,8 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
           `Đề ${subject} gồm ${counts.totalQuestions} câu chuẩn cấu trúc 3 phần.`,
         durationMinutes: Number(durationMinutes) || 90,
         status: saveAsPersonal ? ('published' as ExamStatus) : status,
-        pdfUrl: trimmedPdf || '',
-        pdfFileName: pdfFileName.trim() || (trimmedPdf ? 'de-thi.pdf' : ''),
+        pdfUrl: editingExam?.exam.pdfUrl || '',
+        pdfFileName: editingExam?.exam.pdfFileName || '',
         showScoreToStudent,
         ...counts,
       };
@@ -629,8 +596,6 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
       sourceCode,
       durationMinutes: Number(durationMinutes) || 90,
       status: 'draft',
-      pdfUrl: pdfUrl.trim() || undefined,
-      pdfFileName: pdfFileName.trim() || undefined,
       showScoreToStudent,
       ...counts,
       authorId: user?.uid || 'preview',
@@ -639,13 +604,29 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     onPreviewInExamRoom(previewExam, reindexQuestions(questions));
   };
 
+  const jumpToQuestion = (qId: string) => {
+    const el = document.getElementById(`studio-question-${qId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  };
+
+  const formatCorrectAnswerLabel = (q: ExamQuestion): string => {
+    if (q.type === 'mcq') return q.correctOption ? `Đáp án ${q.correctOption}` : 'Chưa chọn';
+    if (q.type === 'true_false') {
+      return q.statements.map((s) => `${s.id}:${s.isTrue ? 'Đ' : 'S'}`).join(' · ');
+    }
+    return q.shortAnswer?.trim() ? q.shortAnswer : 'Chưa nhập';
+  };
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       {/* Editing Existing Exam Banner */}
       {editingExam && (
-        <div className="bg-blue-50 border border-blue-200 rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="text-xs sm:text-sm text-blue-900">
-            <strong>Đang chỉnh sửa &amp; gắn lời giải LaTeX:</strong> {editingExam.exam.title}
+        <div className="bg-blue-50/70 border border-blue-200 rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs sm:text-sm text-blue-950">
+            <span className="font-semibold">Đang chỉnh sửa đề thi:</span>{' '}
+            <span>{editingExam.exam.title}</span>
           </div>
           {onClearEditingExam && (
             <button
@@ -654,13 +635,11 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                 onClearEditingExam();
                 setQuestions([]);
                 setExpandedExplanationIds([]);
-                setPdfUrl('');
-                setPdfFileName('');
                 setShowScoreToStudent(true);
                 setExamTitle('Đề thi thử THPT Quốc Gia 2026 — Đề mới');
                 setParseStatusMsg(null);
               }}
-              className="px-3 py-1.5 rounded-lg bg-white border border-blue-200 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+              className="px-3.5 py-1.5 rounded-lg bg-white border border-blue-200 text-xs font-semibold text-blue-800 hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0"
             >
               Chuyển sang tạo đề mới
             </button>
@@ -668,27 +647,27 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
         </div>
       )}
 
-      {/* Studio Header */}
-      <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-100">
-          <div>
-            <div className="text-xs font-medium text-blue-700 mb-1">
+      {/* SECTION 1: Exam Metadata & LaTeX Source Input */}
+      <section className="bg-white border border-slate-200 rounded-xl p-6 sm:p-7 space-y-6">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-slate-100">
+          <div className="space-y-1">
+            <div className="text-xs font-medium text-blue-700">
               {adminFlag
-                ? 'Quyền Quản trị viên · Xuất bản đề chính thức lên hệ thống'
-                : 'Trình soạn & Tách lọc đề thông minh · Lưu vào kho đề cá nhân'}
+                ? 'Quản trị đề thi · Tạo đề & gửi lời giải LaTeX'
+                : 'Kho đề cá nhân · Soạn đề thi bằng LaTeX'}
             </div>
-            <h2 className="text-2xl font-display font-bold text-slate-900">
-              Nhập mã nguồn LaTeX &amp; Dựng đề thi
+            <h2 className="text-2xl font-display font-bold text-slate-900 text-balance">
+              Soạn đề thi Toán bằng LaTeX
             </h2>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap shrink-0">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer transition-colors whitespace-nowrap shrink-0">
               <Upload className="w-3.5 h-3.5 text-blue-700" />
-              Nạp file .tex / .txt
+              <span>Nạp file .tex</span>
               <input
                 type="file"
-                accept=".tex,.txt"
+                accept=".tex"
                 multiple
                 onChange={handleUploadLatexFile}
                 className="hidden"
@@ -696,16 +675,8 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
             </label>
             <button
               type="button"
-              onClick={() => setRawText(SAMPLE_MESSY_EXAM_TEXT)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-            >
-              <FileText className="w-3.5 h-3.5" />
-              Nạp đề văn bản mẫu
-            </button>
-            <button
-              type="button"
-              onClick={() => setRawText(SAMPLE_LATEX_EXAM_TEXT)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-blue-200 bg-blue-50 text-xs font-medium text-blue-700 hover:bg-blue-100 whitespace-nowrap shrink-0"
+              onClick={() => setRawLatex(SAMPLE_LATEX_EXAM_TEXT)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-800 hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0"
             >
               <Code2 className="w-3.5 h-3.5" />
               Nạp mẫu LaTeX (.tex)
@@ -715,71 +686,154 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                 <button
                   type="button"
                   onClick={() => setPdfModalConfig({ open: true, includeAnswers: false })}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap shrink-0"
-                  title="Tổng hợp toàn bộ câu hỏi hiện tại thành file PDF A4 để học sinh hoặc giảng viên in ra"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
                 >
-                  <Printer className="w-3.5 h-3.5" />
-                  Xuất / In PDF đề
+                  <Printer className="w-3.5 h-3.5 text-blue-700" />
+                  Xuất PDF đề
                 </button>
                 <button
                   type="button"
                   onClick={handlePreviewExam}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
                 >
                   <Play className="w-3.5 h-3.5 text-blue-700" />
-                  Thi thử ngay
+                  Thi thử
                 </button>
               </>
             )}
           </div>
         </div>
 
-        {/* Streamlined Full-Width LaTeX / Exam Text Input */}
-        <div className="flex flex-col gap-3">
-          <label className="text-xs font-semibold text-slate-700">
-            Dán mã nguồn LaTeX (\begin&#123;ex&#125;...\choice...\loigiai&#123;...&#125;\end&#123;ex&#125;) hoặc nội dung văn bản đề thi
+        {/* Clean Metadata Strip */}
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+            <div className="md:col-span-5 space-y-1.5">
+              <label className="text-xs font-semibold text-slate-600">Tên đề thi</label>
+              <input
+                type="text"
+                value={examTitle}
+                onChange={(e) => setExamTitle(e.target.value)}
+                className="w-full px-3.5 py-2 rounded-lg border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </div>
+            <div className="md:col-span-2 space-y-1.5">
+              <label className="text-xs font-semibold text-slate-600">Môn học</label>
+              <select
+                value={subject}
+                onChange={(e) => setSubject(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+              >
+                {SUBJECT_OPTIONS.map((sub) => (
+                  <option key={sub} value={sub}>
+                    {sub}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="md:col-span-2 space-y-1.5">
+              <label className="text-xs font-semibold text-slate-600">Khối / Kỳ thi</label>
+              <select
+                value={grade}
+                onChange={(e) => setGrade(e.target.value as ExamGrade)}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
+              >
+                <option value="THPTQG">Thi thử THPT QG</option>
+                <option value="12">Lớp 12</option>
+                <option value="11">Lớp 11</option>
+                <option value="10">Lớp 10</option>
+              </select>
+            </div>
+            <div className="md:col-span-1 space-y-1.5">
+              <label className="text-xs font-semibold text-slate-600">Phút</label>
+              <input
+                type="number"
+                min={5}
+                max={240}
+                value={durationMinutes}
+                onChange={(e) => setDurationMinutes(Number(e.target.value))}
+                className="w-full px-2.5 py-2 rounded-lg border border-slate-300 text-sm font-mono-code tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </div>
+            <div className="md:col-span-2 space-y-1.5">
+              <label className="text-xs font-semibold text-slate-600">Mã đề</label>
+              <input
+                type="text"
+                value={sourceCode}
+                onChange={(e) => setSourceCode(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </div>
+          </div>
+
+          <label className="inline-flex items-center gap-2.5 cursor-pointer select-none text-xs text-slate-700 pt-1">
+            <input
+              type="checkbox"
+              checked={showScoreToStudent}
+              onChange={(e) => setShowScoreToStudent(e.target.checked)}
+              className="w-4 h-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+            />
+            <span className="font-medium text-slate-800">
+              Cho phép học sinh xem điểm, đáp án đúng/sai và lời giải LaTeX ngay sau khi nộp bài
+            </span>
           </label>
+        </div>
+
+        {/* Hairline Divider + Pure LaTeX Input */}
+        <div className="pt-5 border-t border-slate-100 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="text-xs font-semibold text-slate-700">
+              Mã nguồn đề thi LaTeX (\begin&#123;ex&#125; ... \choice / \choiceTF / \shortans ... \loigiai&#123;...&#125; \end&#123;ex&#125;)
+            </label>
+            <span className="text-xs text-slate-500">
+              Hỗ trợ tự động tách câu hỏi, đáp án \True và lời giải \loigiai
+            </span>
+          </div>
+
           <textarea
-            value={rawText}
-            onChange={(e) => setRawText(e.target.value)}
+            value={rawLatex}
+            onChange={(e) => setRawLatex(e.target.value)}
             rows={8}
-            placeholder="Dán mã LaTeX (\begin{ex}...\choice...\end{ex}) hoặc văn bản đề thi (Câu 1... A. B. C. D.) vào đây..."
-            className="w-full rounded-xl border border-slate-300 bg-white p-3.5 font-mono-code text-xs sm:text-sm text-slate-800 leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-600"
+            placeholder="Dán mã nguồn LaTeX của đề thi vào đây (\begin{ex} ... \choice ... \loigiai{...} \end{ex})..."
+            className="w-full rounded-xl border border-slate-300 bg-slate-50/50 focus:bg-white p-4 font-mono-code text-xs sm:text-sm text-slate-800 leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-600 transition-colors"
           />
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 onClick={handleCreateFromLatex}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-blue-700 text-white text-xs sm:text-sm font-semibold hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
               >
                 <Code2 className="w-4 h-4" />
-                Tạo câu từ mã LaTeX
+                Tạo câu hỏi từ mã LaTeX
               </button>
-              <button
-                type="button"
-                onClick={handleInstantLocalParse}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
-              >
-                <Wand2 className="w-4 h-4 text-slate-700" />
-                Tách lọc văn bản nhanh
-              </button>
+
+              {rawLatex.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setRawLatex('')}
+                  className="px-3 py-2 rounded-lg text-xs font-medium text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors"
+                >
+                  Xóa khung mã
+                </button>
+              )}
             </div>
+
             {questions.length > 0 && (
-              <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer select-none">
+              <label className="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={appendOnParse}
                   onChange={(e) => setAppendOnParse(e.target.checked)}
-                  className="w-3.5 h-3.5 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                  className="w-4 h-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
                 />
-                <span>Thêm nối tiếp vào đề hiện tại</span>
+                <span>Thêm nối tiếp vào danh sách câu hỏi hiện tại</span>
               </label>
             )}
           </div>
         </div>
 
-        {/* Feedback & Noise Log */}
+        {/* Clean Status & Error Feedback */}
         {errorMsg && (
           <div className="p-3.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -801,7 +855,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
               >
                 {showNoiseLog
                   ? 'Ẩn danh sách đã lọc'
-                  : `Xem ${filteredNoise.length} mục nhiễu/trùng đã lọc bỏ`}
+                  : `Xem ${filteredNoise.length} mục đã lọc`}
               </button>
             )}
           </div>
@@ -810,9 +864,9 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
         {showNoiseLog && filteredNoise.length > 0 && (
           <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-2">
             <div className="text-xs font-semibold text-slate-700">
-              Các tiêu đề thừa, watermark hoặc câu trùng đã được hệ thống tự động lọc bỏ:
+              Các phần khai báo LaTeX thừa hoặc câu trùng đã được hệ thống tự động lọc:
             </div>
-            <ul className="text-xs text-slate-600 space-y-1 max-h-40 overflow-y-auto list-disc pl-5">
+            <ul className="text-xs text-slate-600 space-y-1 max-h-36 overflow-y-auto list-disc pl-5">
               {filteredNoise.map((item, idx) => (
                 <li key={idx}>{item}</li>
               ))}
@@ -821,330 +875,77 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
         )}
       </section>
 
-      {/* Exam Metadata & Question Workbench */}
-      <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 pb-5 border-b border-slate-100">
-          <div className="md:col-span-5 space-y-1.5">
-            <label className="text-xs font-semibold text-slate-600">Tên đề thi</label>
-            <input
-              type="text"
-              value={examTitle}
-              onChange={(e) => setExamTitle(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-            />
-          </div>
-          <div className="md:col-span-2 space-y-1.5">
-            <label className="text-xs font-semibold text-slate-600">Môn học</label>
-            <select
-              value={subject}
-              onChange={(e) => setSubject(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-            >
-              {SUBJECT_OPTIONS.map((sub) => (
-                <option key={sub} value={sub}>
-                  {sub}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="md:col-span-2 space-y-1.5">
-            <label className="text-xs font-semibold text-slate-600">Khối / Kỳ thi</label>
-            <select
-              value={grade}
-              onChange={(e) => setGrade(e.target.value as ExamGrade)}
-              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-600"
-            >
-              <option value="THPTQG">Thi thử THPT QG</option>
-              <option value="12">Lớp 12</option>
-              <option value="11">Lớp 11</option>
-              <option value="10">Lớp 10</option>
-            </select>
-          </div>
-          <div className="md:col-span-1 space-y-1.5">
-            <label className="text-xs font-semibold text-slate-600">Phút</label>
-            <input
-              type="number"
-              min={5}
-              max={240}
-              value={durationMinutes}
-              onChange={(e) => setDurationMinutes(Number(e.target.value))}
-              className="w-full px-2.5 py-2 rounded-lg border border-slate-300 text-sm font-mono-code text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-            />
-          </div>
-          <div className="md:col-span-2 space-y-1.5">
-            <label className="text-xs font-semibold text-slate-600">Mã đề</label>
-            <input
-              type="text"
-              value={sourceCode}
-              onChange={(e) => setSourceCode(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-            />
-          </div>
-        </div>
-
-        {/* Attached PDF for Pre-Exam Download & Student Score Visibility */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200">
-          <div className="lg:col-span-8 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-                <FileText className="w-3.5 h-3.5 text-blue-700" />
-                <span>File PDF đề thi / tài liệu cho học sinh tải ở đầu bài (tùy chọn)</span>
-              </label>
-              {pdfUrl && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPdfUrl('');
-                    setPdfFileName('');
-                  }}
-                  className="text-xs font-medium text-red-600 hover:underline"
-                >
-                  Gỡ file PDF
-                </button>
-              )}
-            </div>
-
-            <div className="flex flex-col sm:flex-row gap-2">
-              <input
-                type="text"
-                value={pdfUrl.startsWith('data:') ? '' : pdfUrl}
-                onChange={(e) => {
-                  setPdfUrl(e.target.value);
-                  if (!pdfFileName && e.target.value.trim()) {
-                    setPdfFileName('de-thi.pdf');
-                  }
-                }}
-                placeholder={
-                  pdfUrl.startsWith('data:')
-                    ? `Đã đính kèm file: ${pdfFileName || 'de-thi.pdf'}`
-                    : 'Dán link PDF (Google Drive / URL trực tiếp) hoặc tải file .pdf bên cạnh...'
-                }
-                disabled={pdfUrl.startsWith('data:')}
-                className="flex-1 px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:bg-emerald-50 disabled:text-emerald-800 disabled:font-medium"
-              />
-              <label className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-800 hover:bg-blue-100 cursor-pointer whitespace-nowrap shrink-0">
-                <Upload className="w-3.5 h-3.5" />
-                <span>{uploadingPdf ? 'Đang tải PDF...' : 'Chọn file PDF'}</span>
-                <input
-                  type="file"
-                  accept="application/pdf,.pdf"
-                  disabled={uploadingPdf}
-                  onChange={handleAttachPdfFile}
-                  className="hidden"
-                />
-              </label>
-            </div>
-
-            {getSafePdfHref(pdfUrl) && (
-              <div className="flex flex-wrap items-center gap-3 text-xs text-emerald-700">
-                <span className="font-medium">
-                  Đã gắn PDF: {pdfFileName || 'de-thi.pdf'}
-                </span>
-                <a
-                  href={getSafePdfHref(pdfUrl)!}
-                  download={pdfFileName || 'de-thi.pdf'}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-semibold text-blue-700 hover:underline"
-                >
-                  Kiểm tra tải thử PDF
-                </a>
-              </div>
-            )}
-          </div>
-
-          <div className="lg:col-span-4 flex flex-col justify-center gap-2 lg:border-l lg:border-slate-200 lg:pl-4">
-            <label className="flex items-start gap-2.5 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={showScoreToStudent}
-                onChange={(e) => setShowScoreToStudent(e.target.checked)}
-                className="mt-0.5 w-4 h-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
-              />
-              <div className="space-y-0.5">
-                <div className="text-xs font-semibold text-slate-900">
-                  Hiện điểm cho học sinh khi làm xong
-                </div>
-                <p className="text-[11px] text-slate-500 leading-snug">
-                  {showScoreToStudent
-                    ? 'Học sinh xem được tổng điểm, đáp án đúng/sai và lời giải ngay sau khi nộp bài.'
-                    : 'Ẩn điểm và đáp án khỏi học sinh; chỉ Admin xem được chi tiết từng câu.'}
-                </p>
-              </div>
-            </label>
-          </div>
-        </div>
-
-        {/* Dedicated Answer Key Importer */}
-        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <KeyRound className="w-4 h-4 text-blue-700" />
-              <div>
-                <h3 className="text-sm font-display font-bold text-slate-900">
-                  Nạp bảng đáp án nhanh cho đề này
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Dán chữ đáp án (ví dụ: 1.A 2.B · 1. Đ-S-Đ-Đ · -1,5) để tự động cập nhật đáp án cho các câu hỏi.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={answerNumberingMode}
-                onChange={(e) =>
-                  setAnswerNumberingMode(
-                    e.target.value as 'smart' | 'per_part' | 'continuous',
-                  )
-                }
-                className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700"
-                title="Cách đánh số câu trong bảng đáp án"
-              >
-                <option value="smart">Khớp thông minh (Tự nhận diện)</option>
-                <option value="per_part">Đánh số lại theo từng Phần (I, II, III)</option>
-                <option value="continuous">Đánh số liên tục (Câu 1 → N)</option>
-              </select>
-
+      {/* SECTION 2: Question Workbench & Per-Question LaTeX Solutions */}
+      <section className="bg-white border border-slate-200 rounded-xl p-6 sm:p-7 space-y-6">
+        {/* Workbench Top Row: Primary View Switch + Quick Importers */}
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-5 border-b border-slate-100">
+          <div className="flex flex-wrap items-center gap-3">
+            {/* Primary 2-mode switcher */}
+            <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
               <button
                 type="button"
-                onClick={() =>
-                  setAnswerKeyText(
-                    `PHẦN I\n1.A 2.B 3.C 4.D\nPHẦN II\n1. Đ-S-Đ-Đ\n2. ĐĐSS\nPHẦN III\n1. 12\n2. -1,5`,
-                  )
-                }
-                className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100"
+                onClick={() => setWorkbenchTab('questions')}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  workbenchTab === 'questions'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
               >
-                Nạp mẫu đáp án
+                <ListChecks className="w-3.5 h-3.5 text-blue-700" />
+                Biên tập đề &amp; đáp án ({questions.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setWorkbenchTab('solutions')}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  workbenchTab === 'solutions'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <BookOpen className="w-3.5 h-3.5 text-blue-700" />
+                Gửi lời giải LaTeX từng câu ({solvedCount}/{questions.length})
               </button>
             </div>
           </div>
 
-          <div className="flex flex-col sm:flex-row gap-3 items-stretch">
-            <textarea
-              value={answerKeyText}
-              onChange={(e) => setAnswerKeyText(e.target.value)}
-              rows={2}
-              placeholder="Dán bảng đáp án dạng chữ: 1.A 2.B · PHẦN II 1. Đ-S-Đ-Đ · PHẦN III 1. -1,5..."
-              className="flex-1 rounded-lg border border-slate-300 bg-white p-3 text-xs sm:text-sm font-mono-code text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
-            />
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={!answerKeyText.trim()}
-              onClick={handleApplyAnswerKeyLocal}
-              className="px-4 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-40 whitespace-nowrap shrink-0"
+              onClick={() => {
+                setShowAnswerKeyDrawer((v) => !v);
+                setShowBulkSolutionDrawer(false);
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                showAnswerKeyDrawer
+                  ? 'border-blue-300 bg-blue-50 text-blue-800'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
             >
-              Áp dụng bảng đáp án
+              <KeyRound className="w-3.5 h-3.5 text-blue-700" />
+              Nạp bảng đáp án
             </button>
-          </div>
 
-          {answerKeyStatus && (
-            <div className="text-xs font-medium text-emerald-700 flex items-center gap-1.5">
-              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-              <span>{answerKeyStatus}</span>
-            </div>
-          )}
-        </div>
-
-        {/* Question Filter & Quality Control Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-              {(
-                [
-                  { id: 'all', label: `Tất cả (${questions.length})` },
-                  {
-                    id: 'I',
-                    label: `Phần I ABCD (${questions.filter((q) => q.part === 'I').length})`,
-                  },
-                  {
-                    id: 'II',
-                    label: `Phần II Đ/S (${questions.filter((q) => q.part === 'II').length})`,
-                  },
-                  {
-                    id: 'III',
-                    label: `Phần III Ngắn (${questions.filter((q) => q.part === 'III').length})`,
-                  },
-                  { id: 'issues', label: `Cần rà soát (${issueCount})` },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setFilterType(tab.id)}
-                  className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    filterType === tab.id
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {questions.length > 0 && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setPdfModalConfig({ open: true, includeAnswers: false })}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap shrink-0"
-                  title="Tổng hợp file PDF đề thi (chỉ đề bài) cho học sinh in"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  PDF Học sinh
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPdfModalConfig({ open: true, includeAnswers: true })}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap shrink-0"
-                  title="Tổng hợp file PDF đề thi kèm đáp án & lời giải chi tiết cho giảng viên"
-                >
-                  <FileText className="w-3.5 h-3.5" />
-                  PDF Giảng viên (kèm đáp án)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const allOpen = questions.every((q) => expandedExplanationIds.includes(q.id));
-                    setExpandedExplanationIds(allOpen ? [] : questions.map((q) => q.id));
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-700 hover:bg-blue-100 whitespace-nowrap shrink-0"
-                >
-                  <BookOpen className="w-3.5 h-3.5" />
-                  {questions.every((q) => expandedExplanationIds.includes(q.id))
-                    ? 'Thu gọn ô lời giải'
-                    : `Gắn lời giải LaTeX (${questions.filter((q) => Boolean(q.explanation?.trim())).length}/${questions.length})`}
-                </button>
-              </>
-            )}
-            {questions.length > 0 && (
-              <button
-                type="button"
-                onClick={handleAutoFilterBroken}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-              >
-                <Filter className="w-3.5 h-3.5" />
-                Tự lọc câu rỗng
-              </button>
-            )}
-            {selectedIds.length > 0 && (
-              <button
-                type="button"
-                onClick={handleDeleteSelected}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700 whitespace-nowrap shrink-0"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                Xóa {selectedIds.length} câu đã chọn
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => {
+                setShowBulkSolutionDrawer((v) => !v);
+                setShowAnswerKeyDrawer(false);
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                showBulkSolutionDrawer
+                  ? 'border-blue-300 bg-blue-50 text-blue-800'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5 text-blue-700" />
+              Dán hàng loạt lời giải
+            </button>
 
             <button
               type="button"
               onClick={() => addBlankQuestion('mcq')}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               ABCD
@@ -1152,7 +953,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
             <button
               type="button"
               onClick={() => addBlankQuestion('true_false')}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               Đúng/Sai
@@ -1160,7 +961,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
             <button
               type="button"
               onClick={() => addBlankQuestion('short_answer')}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               Trả lời ngắn
@@ -1168,19 +969,357 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
           </div>
         </div>
 
-        {/* Questions List */}
+        {/* Collapsible: Quick Answer Key Drawer */}
+        {showAnswerKeyDrawer && (
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-display font-bold text-slate-900">
+                  Nạp bảng đáp án nhanh
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Dán bảng đáp án dạng chữ (1.A 2.B · PHẦN II 1. Đ-S-Đ-Đ · PHẦN III 1. -1,5) để tự động khớp vào các câu.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={answerNumberingMode}
+                  onChange={(e) =>
+                    setAnswerNumberingMode(
+                      e.target.value as 'smart' | 'per_part' | 'continuous',
+                    )
+                  }
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700"
+                >
+                  <option value="smart">Khớp thông minh</option>
+                  <option value="per_part">Đánh số theo từng Phần (I, II, III)</option>
+                  <option value="continuous">Đánh số liên tục (Câu 1 → N)</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setAnswerKeyText(
+                      `PHẦN I\n1.A 2.B 3.C 4.D\nPHẦN II\n1. Đ-S-Đ-Đ\n2. ĐĐSS\nPHẦN III\n1. 12\n2. -1,5`,
+                    )
+                  }
+                  className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100"
+                >
+                  Nạp mẫu đáp án
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-3 items-stretch">
+              <textarea
+                value={answerKeyText}
+                onChange={(e) => setAnswerKeyText(e.target.value)}
+                rows={2}
+                placeholder="1.A 2.B 3.C · PHẦN II 1. Đ-S-Đ-Đ · PHẦN III 1. -1,5"
+                className="flex-1 rounded-lg border border-slate-300 bg-white p-3 text-xs sm:text-sm font-mono-code text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+              <button
+                type="button"
+                disabled={!answerKeyText.trim()}
+                onClick={handleApplyAnswerKeyLocal}
+                className="px-4 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-40 whitespace-nowrap shrink-0"
+              >
+                Áp dụng đáp án
+              </button>
+            </div>
+
+            {answerKeyStatus && (
+              <div className="text-xs font-medium text-emerald-700 flex items-center gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <span>{answerKeyStatus}</span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Collapsible: Bulk LaTeX Solutions Drawer */}
+        {showBulkSolutionDrawer && (
+          <div className="rounded-xl border border-blue-200 bg-blue-50/40 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-display font-bold text-slate-900">
+                  Dán hàng loạt lời giải LaTeX cho các câu
+                </h3>
+                <p className="text-xs text-slate-600">
+                  Dán lời giải theo định dạng <span className="font-mono-code">Câu 1: ... Câu 2: ...</span> hoặc các khối <span className="font-mono-code">\loigiai&#123;...&#125;</span> để tự động điền vào từng câu tương ứng.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBulkSolutionsText(SAMPLE_BULK_SOLUTIONS_TEXT)}
+                className="px-2.5 py-1.5 rounded-lg border border-blue-200 bg-white text-xs font-medium text-blue-800 hover:bg-blue-50"
+              >
+                Nạp mẫu lời giải
+              </button>
+            </div>
+
+            <textarea
+              value={bulkSolutionsText}
+              onChange={(e) => setBulkSolutionsText(e.target.value)}
+              rows={5}
+              placeholder={`Câu 1: Ta có $y' = 3x^2 - 3 = 0 \\Leftrightarrow x = \\pm 1$...\nCâu 2: Áp dụng công thức tích phân...`}
+              className="w-full rounded-lg border border-slate-300 bg-white p-3 text-xs sm:text-sm font-mono-code text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <button
+                type="button"
+                disabled={!bulkSolutionsText.trim()}
+                onClick={handleApplyBulkSolutions}
+                className="px-4 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-40 whitespace-nowrap shrink-0"
+              >
+                Áp dụng lời giải vào từng câu
+              </button>
+              {bulkSolutionsStatus && (
+                <div className="text-xs font-medium text-emerald-700 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>{bulkSolutionsStatus}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Filter Bar + Quick Jump Strip */}
+        {questions.length > 0 && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto max-w-full">
+                {(
+                  [
+                    { id: 'all', label: `Tất cả (${questions.length})` },
+                    {
+                      id: 'I',
+                      label: `Phần I ABCD (${questions.filter((q) => q.part === 'I').length})`,
+                    },
+                    {
+                      id: 'II',
+                      label: `Phần II Đ/S (${questions.filter((q) => q.part === 'II').length})`,
+                    },
+                    {
+                      id: 'III',
+                      label: `Phần III Ngắn (${questions.filter((q) => q.part === 'III').length})`,
+                    },
+                    { id: 'issues', label: `Cần rà soát (${issueCount})` },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setFilterType(tab.id)}
+                    className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      filterType === tab.id
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {workbenchTab === 'questions' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const allPreview = questions.every((q) => previewMathIds.includes(q.id));
+                        setPreviewMathIds(allPreview ? [] : questions.map((q) => q.id));
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      {questions.every((q) => previewMathIds.includes(q.id))
+                        ? 'Sửa mã tất cả câu'
+                        : 'Xem công thức tất cả'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const allOpen = questions.every((q) =>
+                          expandedExplanationIds.includes(q.id),
+                        );
+                        setExpandedExplanationIds(allOpen ? [] : questions.map((q) => q.id));
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                    >
+                      <BookOpen className="w-3.5 h-3.5 text-blue-700" />
+                      {questions.every((q) => expandedExplanationIds.includes(q.id))
+                        ? 'Thu gọn ô lời giải'
+                        : 'Mở tất cả ô lời giải'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleAutoFilterBroken}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                    >
+                      <Filter className="w-3.5 h-3.5" />
+                      Lọc câu rỗng
+                    </button>
+                  </>
+                )}
+
+                {selectedIds.length > 0 && workbenchTab === 'questions' && (
+                  <button
+                    type="button"
+                    onClick={handleDeleteSelected}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700 whitespace-nowrap shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Xóa {selectedIds.length} câu
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Quick Question Number Jump Bar */}
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              <span className="text-xs font-medium text-slate-500 mr-1">Chuyển nhanh:</span>
+              {filteredQuestions.map((q) => {
+                const hasSol = Boolean(q.explanation?.trim());
+                const hasIssue = getQuestionIssues(q).length > 0;
+                return (
+                  <button
+                    key={q.id}
+                    type="button"
+                    onClick={() => jumpToQuestion(q.id)}
+                    title={`Câu ${q.order}${hasSol ? ' · Đã có lời giải LaTeX' : ' · Chưa có lời giải'}`}
+                    className={`w-8 h-8 rounded-lg text-xs font-mono-code font-semibold tabular-nums border transition-colors ${
+                      hasIssue
+                        ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                        : hasSol
+                          ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-blue-400 hover:text-blue-700'
+                    }`}
+                  >
+                    {q.order}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* EMPTY STATE */}
         {filteredQuestions.length === 0 ? (
-          <div className="border border-dashed border-slate-300 rounded-xl p-10 text-center space-y-3">
+          <div className="border border-dashed border-slate-300 rounded-xl p-12 text-center space-y-3">
             <Layers className="w-8 h-8 text-slate-400 mx-auto" />
             <div className="text-sm font-semibold text-slate-800">
               Chưa có câu hỏi nào trong trình biên tập
             </div>
-            <p className="text-xs text-slate-500 max-w-md mx-auto">
-              Hãy dán mã nguồn LaTeX hoặc nạp file .tex ở phía trên rồi bấm &quot;Tạo câu từ mã LaTeX&quot;, hoặc bấm &quot;Nạp mẫu LaTeX (.tex)&quot; để xem cấu trúc chuẩn 3 phần.
+            <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+              Dán mã LaTeX hoặc nạp tệp <span className="font-mono-code">.tex</span> ở phần trên rồi bấm <strong>Tạo câu hỏi từ mã LaTeX</strong>, hoặc bấm <strong>Nạp mẫu LaTeX (.tex)</strong> để bắt đầu.
             </p>
           </div>
+        ) : workbenchTab === 'solutions' ? (
+          /* TAB 2: DEDICATED PER-QUESTION LATEX SOLUTIONS WORKSPACE */
+          <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl overflow-hidden">
+            {filteredQuestions.map((q) => (
+              <div
+                key={q.id}
+                id={`studio-question-${q.id}`}
+                className="p-5 sm:p-6 bg-white grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
+              >
+                {/* Left: Question Context & Answer Key Summary */}
+                <div className="lg:col-span-5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs text-slate-500">
+                      <span className="font-display font-bold text-sm text-slate-900 tabular-nums">
+                        Câu {q.order}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {q.type === 'mcq'
+                          ? 'Phần I ABCD'
+                          : q.type === 'true_false'
+                            ? 'Phần II Đúng/Sai'
+                            : 'Phần III Trả lời ngắn'}
+                      </span>
+                    </div>
+                    <span className="text-xs font-semibold text-emerald-700">
+                      {formatCorrectAnswerLabel(q)}
+                    </span>
+                  </div>
+
+                  <div className="text-sm text-slate-800 leading-relaxed bg-slate-50/70 rounded-lg p-3.5 border border-slate-200/80">
+                    {q.stem.trim() ? (
+                      <MathText text={q.stem} />
+                    ) : (
+                      <span className="text-slate-400 italic">Chưa nhập nội dung đề bài</span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Right: Per-Question LaTeX Solution Input + Live KaTeX Preview */}
+                <div className="lg:col-span-7 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-semibold text-slate-800">
+                      Lời giải toán theo form LaTeX — Câu {q.order}
+                    </label>
+                    {q.explanation?.trim() && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateQuestion(q.id, (cur) => ({ ...cur, explanation: '' }))
+                        }
+                        className="text-xs font-medium text-slate-500 hover:text-red-600"
+                      >
+                        Xóa lời giải
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1">
+                    {LATEX_QUICK_SNIPPETS.map((item) => (
+                      <button
+                        key={item.label}
+                        type="button"
+                        onClick={() => appendLatexSnippetToExplanation(q.id, item.snippet)}
+                        className="px-2 py-1 rounded border border-slate-200 bg-white text-[11px] font-mono-code text-slate-700 hover:border-blue-400 hover:text-blue-700 transition-colors"
+                        title={`Chèn nhanh ${item.snippet}`}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <textarea
+                    value={q.explanation || ''}
+                    onChange={(e) =>
+                      updateQuestion(q.id, (cur) => ({
+                        ...cur,
+                        explanation: e.target.value,
+                      }))
+                    }
+                    rows={4}
+                    placeholder={`Nhập lời giải LaTeX cho Câu ${q.order}. Ví dụ: Ta có $y' = 3x^2 - 3 = 0 \\Leftrightarrow x = \\pm 1$...`}
+                    className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white font-mono-code text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+
+                  <div className="p-3.5 rounded-lg bg-slate-50/70 border border-slate-200 text-xs sm:text-sm text-slate-900 min-h-[68px]">
+                    <div className="text-[11px] font-medium text-slate-500 mb-1.5">
+                      Xem trước hiển thị toán học:
+                    </div>
+                    {q.explanation?.trim() ? (
+                      <MathText text={q.explanation} />
+                    ) : (
+                      <span className="text-slate-400 italic">
+                        Công thức Toán sẽ hiển thị trực tiếp tại đây khi bạn nhập mã LaTeX ở trên.
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
         ) : (
-          <div className="space-y-4">
+          /* TAB 1: CLEAN QUESTION & ANSWER EDITOR */
+          <div className="space-y-5">
             {filteredQuestions.map((q) => {
               const issues = getQuestionIssues(q);
               const isSelected = selectedIds.includes(q.id);
@@ -1189,17 +1328,18 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                 expandedExplanationIds.includes(q.id) || Boolean(q.explanation?.trim());
 
               return (
-                <div
+                <article
                   key={q.id}
-                  className={`border rounded-xl p-5 space-y-4 transition-colors ${
+                  id={`studio-question-${q.id}`}
+                  className={`border rounded-xl p-5 sm:p-6 space-y-4 transition-colors ${
                     issues.length > 0
-                      ? 'border-amber-300 bg-amber-50/20'
+                      ? 'border-amber-300 bg-amber-50/15'
                       : 'border-slate-200 bg-white'
                   }`}
                 >
                   {/* Question Card Header */}
                   <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
-                    <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-3">
                       <input
                         type="checkbox"
                         checked={isSelected}
@@ -1245,9 +1385,9 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                               : [...prev, q.id],
                           )
                         }
-                        className="px-2.5 py-1 rounded-md border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                        className="px-2.5 py-1.5 rounded-md border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
                       >
-                        {showMathPreview ? 'Sửa văn bản' : 'Xem công thức'}
+                        {showMathPreview ? 'Sửa mã LaTeX' : 'Xem công thức'}
                       </button>
 
                       <button
@@ -1259,14 +1399,14 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                               : [...prev, q.id],
                           )
                         }
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-xs font-medium transition-colors ${
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border text-xs font-medium transition-colors ${
                           q.explanation?.trim()
                             ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                         }`}
                       >
                         <BookOpen className="w-3.5 h-3.5" />
-                        {q.explanation?.trim() ? 'Đã gắn lời giải' : 'Gắn lời giải LaTeX'}
+                        {q.explanation?.trim() ? 'Đã có lời giải LaTeX' : 'Gắn lời giải LaTeX'}
                       </button>
 
                       <button
@@ -1286,7 +1426,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
 
                   {/* Stem */}
                   {showMathPreview ? (
-                    <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 text-sm text-slate-900">
+                    <div className="p-3.5 rounded-lg bg-slate-50/70 border border-slate-200/80 text-sm text-slate-900 leading-relaxed">
                       <MathText text={q.stem} />
                     </div>
                   ) : (
@@ -1297,32 +1437,8 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                       }
                       rows={2}
                       placeholder="Nhập nội dung câu hỏi (hỗ trợ công thức LaTeX $...$)..."
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                      className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 font-mono-code text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                     />
-                  )}
-
-                  {q.imageUrl && (
-                    <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg bg-slate-50 border border-slate-200">
-                      <img
-                        src={q.imageUrl}
-                        alt={`Hình câu ${q.order}`}
-                        className="max-h-40 rounded border border-slate-200 bg-white object-contain"
-                      />
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateQuestion(q.id, (cur) => ({
-                            ...cur,
-                            imageUrl: undefined,
-                            figureBox: undefined,
-                            figurePageIndex: undefined,
-                          }))
-                        }
-                        className="text-xs font-medium text-red-600 hover:underline"
-                      >
-                        Gỡ hình
-                      </button>
-                    </div>
                   )}
 
                   {/* Type-specific strict form editor */}
@@ -1362,7 +1478,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                                   <MathText text={opt.text} />
                                 ) : (
                                   <span className="text-slate-400 italic">
-                                    Trống (bấm &quot;Sửa văn bản&quot; để nhập)
+                                    Trống (bấm &quot;Sửa mã LaTeX&quot; để nhập)
                                   </span>
                                 )}
                               </div>
@@ -1468,7 +1584,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                   )}
 
                   {q.type === 'short_answer' && (
-                    <div className="flex flex-wrap items-center gap-4 p-3 rounded-lg bg-slate-50 border border-slate-200">
+                    <div className="flex flex-wrap items-center gap-4 pt-1">
                       <span className="text-xs font-semibold text-slate-700">
                         Đáp án chuẩn (tối đa 4 ký tự):
                       </span>
@@ -1487,7 +1603,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                         {[0, 1, 2, 3].map((slot) => (
                           <span
                             key={slot}
-                            className="w-7 h-8 rounded border border-slate-300 bg-white font-mono-code text-xs font-semibold flex items-center justify-center text-slate-800"
+                            className="w-7 h-8 rounded border border-slate-300 bg-slate-50 font-mono-code text-xs font-semibold flex items-center justify-center text-slate-800"
                           >
                             {(q.shortAnswer || '')[slot] || '·'}
                           </span>
@@ -1495,12 +1611,14 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                       </div>
                     </div>
                   )}
+
+                  {/* Per-Question LaTeX Solution Section (Clean Hairline Separator, No Nested Box Clutter) */}
                   {showExplanation && (
-                    <div className="rounded-xl border border-blue-200 bg-blue-50/30 p-3.5 space-y-2.5">
+                    <div className="pt-4 border-t border-slate-100 space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 text-xs font-semibold text-blue-900">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
                           <BookOpen className="w-3.5 h-3.5 text-blue-700" />
-                          <span>Lời giải chi tiết bằng mã LaTeX (hiển thị sau khi học sinh nộp bài)</span>
+                          <span>Lời giải chi tiết theo form LaTeX — Câu {q.order}</span>
                         </div>
                         {q.explanation?.trim() && (
                           <button
@@ -1508,7 +1626,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                             onClick={() =>
                               updateQuestion(q.id, (cur) => ({ ...cur, explanation: '' }))
                             }
-                            className="text-[11px] font-medium text-slate-500 hover:text-red-600"
+                            className="text-xs font-medium text-slate-500 hover:text-red-600"
                           >
                             Xóa lời giải
                           </button>
@@ -1538,13 +1656,13 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                               explanation: e.target.value,
                             }))
                           }
-                          rows={4}
+                          rows={3}
                           placeholder="Nhập lời giải chi tiết bằng LaTeX. Ví dụ: Ta có $y' = 3x^2 - 3 = 0 \\Leftrightarrow x = \\pm 1$..."
                           className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white font-mono-code text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
                         />
 
-                        <div className="p-3 rounded-lg bg-white border border-slate-200 text-xs sm:text-sm text-slate-800 min-h-[100px]">
-                          <div className="text-[11px] font-semibold text-slate-400 mb-1.5">
+                        <div className="p-3 rounded-lg bg-slate-50/70 border border-slate-200 text-xs sm:text-sm text-slate-800 min-h-[84px]">
+                          <div className="text-[11px] font-medium text-slate-500 mb-1">
                             Xem trước hiển thị công thức:
                           </div>
                           {q.explanation?.trim() ? (
@@ -1558,36 +1676,46 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                       </div>
                     </div>
                   )}
-                </div>
+                </article>
               );
             })}
           </div>
         )}
 
-        {/* Save Actions Footer */}
-        <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-4">
+        {/* Save & Export Footer */}
+        <div className="pt-5 border-t border-slate-200 flex flex-wrap items-center justify-between gap-4">
           <div className="text-xs text-slate-500">
             {adminFlag
-              ? 'Tài khoản Quản trị viên: Bạn có thể xuất bản lên thư viện đề chung hoặc lưu riêng.'
-              : 'Lưu đề thi vào kho đề cá nhân của bạn để luyện thi bất kỳ lúc nào.'}
+              ? 'Lưu & xuất bản đề thi lên hệ thống (tự động đồng bộ và chấm lại điểm bài đã nộp nếu sửa đáp án).'
+              : 'Lưu đề thi vào kho đề cá nhân của bạn để luyện tập bất kỳ lúc nào.'}
           </div>
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             {questions.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setPdfModalConfig({ open: true, includeAnswers: false })}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm font-semibold text-slate-800 hover:bg-slate-50 transition-colors"
-              >
-                <Printer className="w-4 h-4 text-blue-700" />
-                Tổng hợp &amp; In PDF đề
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setPdfModalConfig({ open: true, includeAnswers: false })}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-slate-200 bg-white text-xs sm:text-sm font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Printer className="w-4 h-4 text-blue-700" />
+                  PDF Học sinh
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPdfModalConfig({ open: true, includeAnswers: true })}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-slate-200 bg-white text-xs sm:text-sm font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <FileText className="w-4 h-4 text-blue-700" />
+                  PDF Giảng viên
+                </button>
+              </>
             )}
             {adminFlag && (
               <>
                 <select
                   value={status}
                   onChange={(e) => setStatus(e.target.value as ExamStatus)}
-                  className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700"
+                  className="px-3 py-2.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700"
                 >
                   <option value="published">Công khai (Published)</option>
                   <option value="draft">Bản nháp (Draft)</option>
@@ -1596,7 +1724,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                   type="button"
                   disabled={isSaving || questions.length === 0}
                   onClick={() => handleSaveExam(false)}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-blue-700 text-white text-sm font-semibold hover:bg-blue-800 disabled:opacity-40 transition-colors"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-blue-700 text-white text-xs sm:text-sm font-semibold hover:bg-blue-800 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
                 >
                   <Save className="w-4 h-4" />
                   {isSaving
@@ -1612,7 +1740,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
               type="button"
               disabled={isSaving || questions.length === 0}
               onClick={() => handleSaveExam(true)}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold disabled:opacity-40 transition-colors ${
+              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs sm:text-sm font-semibold disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 ${
                 adminFlag
                   ? 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
                   : 'bg-blue-700 text-white hover:bg-blue-800'

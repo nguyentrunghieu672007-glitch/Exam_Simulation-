@@ -1339,9 +1339,6 @@ export function parseLatexExamLocal(
         statements,
         explanation,
         hasFigure: hasFigure || /(hình\s*(vẽ|bên|sau)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
-        qualityWarning: hasFigure
-          ? 'Câu LaTeX có hình vẽ — hãy dán ảnh (Ctrl+V) hoặc cắt hình cho câu này.'
-          : undefined,
       });
       continue;
     }
@@ -1380,9 +1377,6 @@ export function parseLatexExamLocal(
         statements: [],
         explanation,
         hasFigure: hasFigure || /(hình\s*(vẽ|bên|sau)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
-        qualityWarning: hasFigure
-          ? 'Câu LaTeX có hình vẽ — hãy dán ảnh (Ctrl+V) hoặc cắt hình cho câu này.'
-          : undefined,
       });
       continue;
     }
@@ -1415,9 +1409,6 @@ export function parseLatexExamLocal(
         shortAnswer,
         explanation,
         hasFigure: hasFigure || /(hình\s*(vẽ|bên|sau)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
-        qualityWarning: hasFigure
-          ? 'Câu LaTeX có hình vẽ — hãy dán ảnh (Ctrl+V) hoặc cắt hình cho câu này.'
-          : undefined,
       });
       continue;
     }
@@ -1485,4 +1476,85 @@ export function parseLatexExamLocal(
     questions,
   };
 }
+
+export interface ParsedBulkSolutionEntry {
+  questionNumber: number;
+  explanation: string;
+}
+
+/**
+ * Parse a bulk LaTeX solutions block into per-question solutions.
+ * Supports:
+ * - "Câu 1: ..." / "Câu 1. ..." / "Bài 1: ..."
+ * - "1. ..." / "1) ..." at line start
+ * - Repeated "\loigiai{...}" blocks (mapped 1 -> N)
+ */
+export function parseBulkLatexSolutions(rawText: string): ParsedBulkSolutionEntry[] {
+  const source = stripLatexComments(rawText.replace(/\r\n/g, '\n')).trim();
+  if (!source) return [];
+
+  // Strategy 1: Explicit "Câu X:" / "Bài X:" / "1." headers at start of lines
+  const headerRegex = /(?:^|\n)\s*(?:\*{0,2})(?:(?:Câu|Bài)\s+(\d{1,3})|(\d{1,3})\s*[.:)])(?:\*{0,2})\s*(?:[.:)\-]\s*)?/gi;
+  const markers: Array<{ num: number; index: number; endIndex: number }> = [];
+  let m: RegExpExecArray | null;
+  while ((m = headerRegex.exec(source)) !== null) {
+    const num = Number(m[1] || m[2]);
+    if (num >= 1 && num <= 200) {
+      markers.push({
+        num,
+        index: m.index,
+        endIndex: m.index + m[0].length,
+      });
+    }
+  }
+
+  if (markers.length > 0) {
+    const entries: ParsedBulkSolutionEntry[] = [];
+    for (let i = 0; i < markers.length; i++) {
+      const cur = markers[i];
+      const nextStart = i + 1 < markers.length ? markers[i + 1].index : source.length;
+      let chunk = source.slice(cur.endIndex, nextStart).trim();
+      const lg = extractCommandArgs(chunk, ['loigiai'], 1);
+      if (lg) {
+        chunk = lg.args[0].trim();
+      }
+      const cleaned = normalizeLatexFragment(
+        chunk
+          .replace(/\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}/gi, '')
+          .replace(/\\includegraphics(?:\[[^\]]*\])?\{[^}]*\}/gi, ''),
+      );
+      if (cleaned) {
+        entries.push({ questionNumber: cur.num, explanation: cleaned });
+      }
+    }
+    if (entries.length > 0) return entries;
+  }
+
+  // Strategy 2: Sequential \loigiai{...} blocks
+  const seqEntries: ParsedBulkSolutionEntry[] = [];
+  let cursor = 0;
+  let seqNum = 1;
+  while (cursor < source.length) {
+    const idx = source.indexOf('\\loigiai', cursor);
+    if (idx === -1) break;
+    const afterCmd = source[idx + '\\loigiai'.length];
+    if (afterCmd && /[a-zA-Z]/.test(afterCmd)) {
+      cursor = idx + '\\loigiai'.length;
+      continue;
+    }
+    const read = readBalancedBraces(source, idx + '\\loigiai'.length);
+    if (!read) break;
+    const cleaned = normalizeLatexFragment(
+      read.content
+        .replace(/\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}/gi, '')
+        .replace(/\\includegraphics(?:\[[^\]]*\])?\{[^}]*\}/gi, ''),
+    );
+    if (cleaned) {
+      seqEntries.push({ questionNumber: seqNum++, explanation: cleaned });
+    }
+    cursor = read.endIndex;
+  }
+  return seqEntries;
+}
+
 
