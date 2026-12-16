@@ -1,6 +1,7 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import type {
   Exam,
+  ExamFormat,
   ExamGrade,
   ExamGradingResult,
   ExamQuestion,
@@ -58,38 +59,170 @@ export function cleanStemPrefix(text: string): string {
     .trim();
 }
 
+export const EXAM_FORMAT_OPTIONS: Array<{
+  id: ExamFormat;
+  label: string;
+  shortLabel: string;
+  description: string;
+}> = [
+  {
+    id: 'thpt_2025',
+    label: 'Form THPT 2025 (3 phần)',
+    shortLabel: 'Form THPT 2025',
+    description: 'Phần I Trắc nghiệm ABCD · Phần II Đúng/Sai · Phần III Trả lời ngắn.',
+  },
+  {
+    id: 'full_mcq',
+    label: 'Full Trắc nghiệm (ABCD)',
+    shortLabel: 'Full Trắc nghiệm',
+    description: '100% câu hỏi trắc nghiệm 4 lựa chọn A/B/C/D, tự chia hoặc chỉnh thang điểm.',
+  },
+  {
+    id: 'full_essay',
+    label: 'Full Tự luận',
+    shortLabel: 'Full Tự luận',
+    description: '100% câu tự luận theo thang điểm từng câu kèm hướng dẫn chấm LaTeX.',
+  },
+  {
+    id: 'mixed',
+    label: 'Hỗn hợp (TN + Tự luận)',
+    shortLabel: 'Hỗn hợp TN & TL',
+    description: 'Kết hợp linh hoạt câu trắc nghiệm (ABCD / Đúng-Sai / TLN) và câu tự luận.',
+  },
+];
+
+export function resolveExamFormat(
+  exam?: Partial<Exam>,
+  questions?: ExamQuestion[],
+): ExamFormat {
+  if (
+    exam?.examFormat === 'thpt_2025' ||
+    exam?.examFormat === 'full_mcq' ||
+    exam?.examFormat === 'full_essay' ||
+    exam?.examFormat === 'mixed'
+  ) {
+    return exam.examFormat;
+  }
+
+  if (questions && questions.length > 0) {
+    const hasMcq = questions.some((q) => q.part === 'I' || q.type === 'mcq');
+    const hasTf = questions.some((q) => q.part === 'II' || q.type === 'true_false');
+    const hasShort = questions.some((q) => q.part === 'III' || q.type === 'short_answer');
+    const hasEssay = questions.some((q) => q.part === 'TL' || q.type === 'essay');
+
+    if (hasEssay && !hasMcq && !hasTf && !hasShort) return 'full_essay';
+    if (hasEssay) return 'mixed';
+    if (hasMcq && !hasTf && !hasShort) return 'full_mcq';
+    return 'thpt_2025';
+  }
+
+  if (exam) {
+    const p1 = exam.part1Count || 0;
+    const p2 = exam.part2Count || 0;
+    const p3 = exam.part3Count || 0;
+    const tl = exam.essayCount || 0;
+    if (tl > 0 && p1 === 0 && p2 === 0 && p3 === 0) return 'full_essay';
+    if (tl > 0) return 'mixed';
+    if (p1 > 0 && p2 === 0 && p3 === 0) return 'full_mcq';
+  }
+
+  return 'thpt_2025';
+}
+
+export function getExamFormatLabel(format: ExamFormat): string {
+  switch (format) {
+    case 'full_mcq':
+      return 'Full Trắc nghiệm';
+    case 'full_essay':
+      return 'Full Tự luận';
+    case 'mixed':
+      return 'Hỗn hợp TN & TL';
+    case 'thpt_2025':
+    default:
+      return 'Form THPT 2025';
+  }
+}
+
+export function formatExamStructureSummary(exam: Partial<Exam>): string {
+  const format = resolveExamFormat(exam, exam.questions);
+  const p1 = exam.part1Count || 0;
+    const p2 = exam.part2Count || 0;
+  const p3 = exam.part3Count || 0;
+  const tl = exam.essayCount || 0;
+  const total = exam.totalQuestions ?? p1 + p2 + p3 + tl;
+
+  if (format === 'full_mcq') {
+    return `${total} câu TN ABCD`;
+  }
+  if (format === 'full_essay') {
+    return `${total} câu Tự luận`;
+  }
+  if (format === 'mixed') {
+    const parts: string[] = [];
+    if (p1 > 0) parts.push(`I:${p1}`);
+    if (p2 > 0) parts.push(`II:${p2}`);
+    if (p3 > 0) parts.push(`III:${p3}`);
+    if (tl > 0) parts.push(`TL:${tl}`);
+    return `${total} câu (${parts.join(' · ') || 'Hỗn hợp'})`;
+  }
+  return `${total} câu (I:${p1} · II:${p2} · III:${p3})`;
+}
+
 export function getThpt2025MaxPoints(type: ExamQuestion['type']): number {
   if (type === 'true_false') return 1.0;
   if (type === 'short_answer') return 0.5;
+  if (type === 'essay') return 1.0;
   return 0.25;
 }
 
 export function gradeExam(
   questions: ExamQuestion[],
   answers: StudentAnswersMap,
+  examFormat?: ExamFormat,
 ): ExamGradingResult {
+  const effectiveFormat = resolveExamFormat(
+    examFormat ? { examFormat } : undefined,
+    questions,
+  );
   let part1Score = 0;
   let part2Score = 0;
   let part3Score = 0;
+  let essayCount = 0;
+  let essayMaxScore = 0;
+  let objectiveMaxScore = 0;
   let maxScore = 0;
   let correctCount = 0;
   const perQuestion: Record<string, QuestionGradeResult> = {};
 
   for (const q of questions) {
     const ans = answers[q.id] || {};
-    // THPT 2025 strict scoring:
-    // Part I (ABCD): 0.25đ / question
-    // Part II (True/False): max 1.0đ (0 wrong: 1.0đ, 1 wrong: -0.5 -> 0.5đ, 2 wrong: -0.75 -> 0.25đ, 3 wrong: -0.9 -> 0.1đ, 4 wrong: 0đ)
-    // Part III (Short Answer): 0.5đ / question
-    const qMax = getThpt2025MaxPoints(q.type);
+    const defaultPts = getThpt2025MaxPoints(q.type);
+    const customPts = typeof q.points === 'number' && q.points > 0 ? q.points : defaultPts;
+    const qMax =
+      effectiveFormat === 'thpt_2025' && q.type !== 'essay'
+        ? defaultPts
+        : customPts;
     maxScore += qMax;
 
-    if (q.type === 'mcq') {
+    if (q.type === 'essay' || q.part === 'TL') {
+      essayCount += 1;
+      essayMaxScore += qMax;
+      perQuestion[q.id] = {
+        questionId: q.id,
+        order: q.order,
+        part: q.part,
+        type: 'essay',
+        earnedPoints: 0,
+        maxPoints: qMax,
+        isCorrect: false,
+      };
+    } else if (q.type === 'mcq') {
+      objectiveMaxScore += qMax;
       const isCorrect =
         Boolean(q.correctOption) &&
         Boolean(ans.mcqChoice) &&
         ans.mcqChoice === q.correctOption;
-      const earned = isCorrect ? 0.25 : 0;
+      const earned = isCorrect ? qMax : 0;
       part1Score += earned;
       if (isCorrect) correctCount += 1;
       perQuestion[q.id] = {
@@ -102,6 +235,7 @@ export function gradeExam(
         isCorrect,
       };
     } else if (q.type === 'true_false') {
+      objectiveMaxScore += qMax;
       let subCorrect = 0;
       const tfChoices = ans.tfChoices || {};
       const totalStatements = Math.min(4, q.statements.length || 4);
@@ -111,16 +245,14 @@ export function gradeExam(
         }
       }
       const wrongSubCount = Math.max(0, totalStatements - subCorrect);
-      // THPT 2025 deduction rules:
-      // 0 wrong -> 1.0đ; 1 wrong (mất 0.5) -> 0.5đ; 2 wrong (mất 0.75) -> 0.25đ; 3 wrong (mất 0.9) -> 0.1đ; 4 wrong -> 0đ
-      const scoreByWrongCount: Record<number, number> = {
+      const ratioByWrongCount: Record<number, number> = {
         0: 1.0,
         1: 0.5,
         2: 0.25,
         3: 0.1,
         4: 0,
       };
-      const earned = scoreByWrongCount[wrongSubCount] ?? 0;
+      const earned = Number((qMax * (ratioByWrongCount[wrongSubCount] ?? 0)).toFixed(4));
       const isCorrect = wrongSubCount === 0;
       part2Score += earned;
       if (isCorrect) correctCount += 1;
@@ -136,10 +268,11 @@ export function gradeExam(
         tfWrongSubCount: wrongSubCount,
       };
     } else {
+      objectiveMaxScore += qMax;
       const expected = normalizeShortAnswer(q.shortAnswer);
       const actual = normalizeShortAnswer(ans.shortInput);
       const isCorrect = Boolean(expected) && actual === expected;
-      const earned = isCorrect ? 0.5 : 0;
+      const earned = isCorrect ? qMax : 0;
       part3Score += earned;
       if (isCorrect) correctCount += 1;
       perQuestion[q.id] = {
@@ -155,12 +288,16 @@ export function gradeExam(
   }
 
   const totalScore = Number((part1Score + part2Score + part3Score).toFixed(2));
+  const boundedMaxScore = Number(Math.max(1, Math.min(100, maxScore)).toFixed(2));
   return {
     totalScore,
-    maxScore: Number(maxScore.toFixed(2)),
+    maxScore: boundedMaxScore,
     part1Score: Number(part1Score.toFixed(2)),
     part2Score: Number(part2Score.toFixed(2)),
     part3Score: Number(part3Score.toFixed(2)),
+    essayCount,
+    essayMaxScore: Number(essayMaxScore.toFixed(2)),
+    objectiveMaxScore: Number(objectiveMaxScore.toFixed(2)),
     correctCount,
     totalCount: questions.length,
     perQuestion,
@@ -341,6 +478,7 @@ export function smartParseRawTextLocal(
   rawText: string,
   subjectHint = 'Toán',
   gradeHint: ExamGrade = 'THPTQG',
+  examFormat: ExamFormat = 'thpt_2025',
 ): ParsedExamResponse {
   const lines = rawText.replace(/\r\n/g, '\n').split('\n');
   const filteredNoise: string[] = [];
@@ -394,15 +532,18 @@ export function smartParseRawTextLocal(
     }
   }
 
-  // Track current part from headings
-  const partMarkers: Array<{ index: number; part: 'I' | 'II' | 'III' }> = [];
-  const partRegex = /PHẦN\s+(I{1,3})\b/gi;
+  // Track current part from headings (including PHẦN IV / PHẦN TỰ LUẬN)
+  const partMarkers: Array<{ index: number; part: 'I' | 'II' | 'III' | 'TL' }> = [];
+  const partRegex = /(?:PHẦN\s+(IV|I{1,3})\b|(?:PHẦN|MỤC)\s+TỰ\s+LUẬN\b|^\s*TỰ\s+LUẬN\s*[:.]?\s*$)/gim;
   let pm: RegExpExecArray | null;
   while ((pm = partRegex.exec(bodyText)) !== null) {
-    partMarkers.push({ index: pm.index, part: pm[1].toUpperCase() as 'I' | 'II' | 'III' });
+    const token = (pm[1] || '').toUpperCase();
+    const mappedPart: 'I' | 'II' | 'III' | 'TL' =
+      token === 'I' || token === 'II' || token === 'III' ? token : 'TL';
+    partMarkers.push({ index: pm.index, part: mappedPart });
   }
 
-  const questionChunks: Array<{ num: number; text: string; part: 'I' | 'II' | 'III' }> = [];
+  const questionChunks: Array<{ num: number; text: string; part: 'I' | 'II' | 'III' | 'TL' }> = [];
   const qHeaderRegex = /(?:^|\n)\s*(?:\*{0,2})(?:Câu|Bài)\s+(\d{1,3})(?:\*{0,2})\s*[.:)]\s*/gi;
   const matches: Array<{ index: number; endIndex: number; num: number }> = [];
   let qm: RegExpExecArray | null;
@@ -419,10 +560,11 @@ export function smartParseRawTextLocal(
     const nextStart = i + 1 < matches.length ? matches[i + 1].index : bodyText.length;
     const chunkText = bodyText
       .slice(cur.endIndex, nextStart)
-      .replace(/PHẦN\s+I{1,3}[^\n]*/gi, '')
+      .replace(/(?:PHẦN|MỤC)\s+(?:IV|I{1,3}|TỰ\s+LUẬN)[^\n]*/gi, '')
       .trim();
 
-    let detectedPart: 'I' | 'II' | 'III' = 'I';
+    let detectedPart: 'I' | 'II' | 'III' | 'TL' =
+      examFormat === 'full_essay' ? 'TL' : 'I';
     for (const marker of partMarkers) {
       if (marker.index <= cur.index) {
         detectedPart = marker.part;
@@ -438,10 +580,36 @@ export function smartParseRawTextLocal(
     const rawChunk = chunk.text;
     if (!rawChunk) continue;
 
+    if (examFormat === 'full_essay' || chunk.part === 'TL') {
+      const solMatch = rawChunk.match(/(?:Hướng\s*dẫn\s*chấm|Lời\s*giải)\s*[:.]\s*([\s\S]+)$/i);
+      const explanation = solMatch ? solMatch[1].trim() : '';
+      const stemSource = solMatch ? rawChunk.slice(0, solMatch.index).trim() : rawChunk;
+      const stem = cleanStemPrefix(stemSource);
+      const dedupKey = stem.toLowerCase().slice(0, 80);
+      if (seenStems.has(dedupKey)) {
+        filteredNoise.push(`Câu trùng lặp: ${stem.slice(0, 50)}...`);
+        continue;
+      }
+      seenStems.add(dedupKey);
+
+      questions.push({
+        order: questions.length + 1,
+        part: 'TL',
+        type: 'essay',
+        stem,
+        options: [],
+        statements: [],
+        explanation,
+        topic: classifyQuestionTopic(stem, '', explanation, subjectHint),
+        hasFigure: /(hình\s*(vẽ|bên|sau|\d)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
+      });
+      continue;
+    }
+
     const tfParsed = findOrderedTrueFalseStatements(rawChunk);
     const mcqParsed = findOrderedMcqOptions(rawChunk);
 
-    if (chunk.part === 'II' || (tfParsed && !mcqParsed)) {
+    if ((chunk.part === 'II' || (tfParsed && !mcqParsed)) && examFormat !== 'full_mcq') {
       const stem = cleanStemPrefix(
         tfParsed ? rawChunk.slice(0, tfParsed.stemEndIndex) : rawChunk,
       );
@@ -514,6 +682,38 @@ export function smartParseRawTextLocal(
             : !correctOption
               ? 'Chưa có đáp án đúng'
               : undefined,
+      });
+    } else if (examFormat === 'full_mcq') {
+      const stem = cleanStemPrefix(rawChunk);
+      const dedupKey = stem.toLowerCase().slice(0, 80);
+      if (seenStems.has(dedupKey)) {
+        filteredNoise.push(`Câu trùng lặp: ${stem.slice(0, 50)}...`);
+        continue;
+      }
+      seenStems.add(dedupKey);
+      const rawAns = (answerKeyMap[chunk.num] || '').toUpperCase();
+      const correctOption = (['A', 'B', 'C', 'D'].includes(rawAns) ? rawAns : '') as
+        | 'A'
+        | 'B'
+        | 'C'
+        | 'D'
+        | '';
+      questions.push({
+        order: questions.length + 1,
+        part: 'I',
+        type: 'mcq',
+        stem,
+        options: [
+          { key: 'A', text: '' },
+          { key: 'B', text: '' },
+          { key: 'C', text: '' },
+          { key: 'D', text: '' },
+        ],
+        correctOption,
+        statements: [],
+        topic: classifyQuestionTopic(stem, '', '', subjectHint),
+        hasFigure: /(hình\s*(vẽ|bên|sau|\d)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
+        qualityWarning: 'Thiếu 4 đáp án A/B/C/D',
       });
     } else {
       // Short answer (Phần III)
@@ -761,11 +961,13 @@ export function buildExamSummaryCounts(questions: ExamQuestion[]) {
   const part1Count = questions.filter((q) => q.part === 'I').length;
   const part2Count = questions.filter((q) => q.part === 'II').length;
   const part3Count = questions.filter((q) => q.part === 'III').length;
+  const essayCount = questions.filter((q) => q.part === 'TL' || q.type === 'essay').length;
   return {
     totalQuestions: questions.length,
     part1Count,
     part2Count,
     part3Count,
+    essayCount,
   };
 }
 
@@ -1240,6 +1442,7 @@ export function parseLatexExamLocal(
   rawLatex: string,
   subjectHint = 'Toán',
   gradeHint: ExamGrade = 'THPTQG',
+  examFormat: ExamFormat = 'thpt_2025',
 ): ParsedExamResponse {
   const filteredNoise: string[] = [];
   let source = stripLatexComments(rawLatex.replace(/\r\n/g, '\n'));
@@ -1257,10 +1460,10 @@ export function parseLatexExamLocal(
 
   // Detect ex_test question environments: \begin{ex}...\end{ex} or \begin{bt}...\end{bt}
   const exEnvRegex = /\\begin\{(ex|bt|cau)\}([\s\S]*?)\\end\{\1\}/gi;
-  const exMatches: Array<{ index: number; body: string }> = [];
+  const exMatches: Array<{ index: number; env: string; body: string }> = [];
   let em: RegExpExecArray | null;
   while ((em = exEnvRegex.exec(source)) !== null) {
-    exMatches.push({ index: em.index, body: em[2] });
+    exMatches.push({ index: em.index, env: em[1].toLowerCase(), body: em[2] });
   }
 
   // If no \begin{ex} blocks, clean LaTeX wrappers and delegate to smartParseRawTextLocal
@@ -1272,7 +1475,7 @@ export function parseLatexExamLocal(
         .replace(/\\includegraphics(?:\[[^\]]*\])?\{[^}]*\}/gi, ' [Hình vẽ minh họa] ')
         .replace(/\\(?:section|subsection|subsubsection)\*?\{([^}]*)\}/gi, '\n$1\n'),
     );
-    const fallback = smartParseRawTextLocal(cleaned, subjectHint, gradeHint);
+    const fallback = smartParseRawTextLocal(cleaned, subjectHint, gradeHint, examFormat);
     return {
       ...fallback,
       examTitle: `Đề ${subjectHint} — Tạo từ mẫu LaTeX`,
@@ -1280,12 +1483,15 @@ export function parseLatexExamLocal(
     };
   }
 
-  // Track PHẦN I / II / III markers
-  const partMarkers: Array<{ index: number; part: 'I' | 'II' | 'III' }> = [];
-  const partRegex = /(?:PHẦN|Phần)\s+(I{1,3})\b/g;
+  // Track PHẦN I / II / III / IV / TỰ LUẬN markers
+  const partMarkers: Array<{ index: number; part: 'I' | 'II' | 'III' | 'TL' }> = [];
+  const partRegex = /(?:(?:PHẦN|Phần)\s+(IV|I{1,3})\b|(?:PHẦN|Phần)\s+TỰ\s+LUẬN\b)/g;
   let pm: RegExpExecArray | null;
   while ((pm = partRegex.exec(source)) !== null) {
-    partMarkers.push({ index: pm.index, part: pm[1].toUpperCase() as 'I' | 'II' | 'III' });
+    const token = (pm[1] || '').toUpperCase();
+    const mappedPart: 'I' | 'II' | 'III' | 'TL' =
+      token === 'I' || token === 'II' || token === 'III' ? token : 'TL';
+    partMarkers.push({ index: pm.index, part: mappedPart });
   }
 
   const questions: ParsedExamResponse['questions'] = [];
@@ -1293,7 +1499,8 @@ export function parseLatexExamLocal(
 
   for (const item of exMatches) {
     let block = item.body;
-    let detectedPart: 'I' | 'II' | 'III' | undefined;
+    let detectedPart: 'I' | 'II' | 'III' | 'TL' | undefined =
+      examFormat === 'full_essay' ? 'TL' : undefined;
     for (const m of partMarkers) {
       if (m.index <= item.index) detectedPart = m.part;
     }
@@ -1444,7 +1651,7 @@ export function parseLatexExamLocal(
     const tfFallback = findOrderedTrueFalseStatements(normalizedBlock);
     const mcqFallback = findOrderedMcqOptions(normalizedBlock);
 
-    if (detectedPart === 'II' || (tfFallback && !mcqFallback)) {
+    if (detectedPart === 'II' && examFormat !== 'full_mcq' && examFormat !== 'full_essay') {
       const stem = cleanStemPrefix(
         tfFallback ? normalizedBlock.slice(0, tfFallback.stemEndIndex) : normalizedBlock,
       );
@@ -1469,7 +1676,30 @@ export function parseLatexExamLocal(
         ),
         hasFigure: hasFigure || /(hình\s*(vẽ|bên|sau)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
       });
-    } else if (mcqFallback) {
+    } else if (tfFallback && !mcqFallback && examFormat !== 'full_mcq' && examFormat !== 'full_essay') {
+      const stem = cleanStemPrefix(normalizedBlock.slice(0, tfFallback.stemEndIndex));
+      const statements = (['a', 'b', 'c', 'd'] as const).map((id) => ({
+        id,
+        text: tfFallback.statements.find((s) => s.id === id)?.text || '',
+        isTrue: false,
+      }));
+      questions.push({
+        order: questions.length + 1,
+        part: 'II',
+        type: 'true_false',
+        stem,
+        options: [],
+        statements,
+        explanation,
+        topic: classifyQuestionTopic(
+          stem,
+          statements.map((s) => s.text).join(' '),
+          explanation,
+          subjectHint,
+        ),
+        hasFigure: hasFigure || /(hình\s*(vẽ|bên|sau)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
+      });
+    } else if (mcqFallback && examFormat !== 'full_essay' && detectedPart !== 'TL') {
       const stem = cleanStemPrefix(normalizedBlock.slice(0, mcqFallback.stemEndIndex));
       questions.push({
         order: questions.length + 1,
@@ -1487,6 +1717,43 @@ export function parseLatexExamLocal(
           subjectHint,
         ),
         hasFigure: hasFigure || /(hình\s*(vẽ|bên|sau)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
+      });
+    } else if (
+      examFormat === 'full_essay' ||
+      detectedPart === 'TL' ||
+      (examFormat === 'mixed' && item.env === 'bt')
+    ) {
+      const stem = cleanStemPrefix(normalizedBlock);
+      questions.push({
+        order: questions.length + 1,
+        part: 'TL',
+        type: 'essay',
+        stem,
+        options: [],
+        statements: [],
+        explanation,
+        topic: classifyQuestionTopic(stem, '', explanation, subjectHint),
+        hasFigure: hasFigure || /(hình\s*(vẽ|bên|sau)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
+      });
+    } else if (examFormat === 'full_mcq') {
+      const stem = cleanStemPrefix(normalizedBlock);
+      questions.push({
+        order: questions.length + 1,
+        part: 'I',
+        type: 'mcq',
+        stem,
+        options: [
+          { key: 'A', text: '' },
+          { key: 'B', text: '' },
+          { key: 'C', text: '' },
+          { key: 'D', text: '' },
+        ],
+        correctOption: '',
+        statements: [],
+        explanation,
+        topic: classifyQuestionTopic(stem, '', explanation, subjectHint),
+        hasFigure: hasFigure || /(hình\s*(vẽ|bên|sau)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
+        qualityWarning: 'Thiếu 4 đáp án A/B/C/D',
       });
     } else {
       const stem = cleanStemPrefix(normalizedBlock);

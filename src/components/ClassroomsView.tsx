@@ -62,10 +62,13 @@ import type {
   StudentEnrolledClass,
 } from '../types/exam';
 import {
+  formatExamStructureSummary,
+  getExamFormatLabel,
   getGradeLabel,
   getSafePdfHref,
   gradeExam,
   normalizeShortAnswer,
+  resolveExamFormat,
 } from '../utils/examParser';
 
 interface ClassroomsViewProps {
@@ -691,9 +694,12 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                                         {asg.durationMinutes} phút
                                       </span>
                                       <span aria-hidden="true">·</span>
+                                      <span className="font-medium text-slate-700">
+                                        {getExamFormatLabel(resolveExamFormat(asg))}
+                                      </span>
+                                      <span aria-hidden="true">·</span>
                                       <span className="tabular-nums">
-                                        I: {asg.part1Count} · II: {asg.part2Count} · III:{' '}
-                                        {asg.part3Count}
+                                        {formatExamStructureSummary(asg)}
                                       </span>
                                       {asg.dueDateLabel && (
                                         <>
@@ -1289,9 +1295,11 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                                       <span aria-hidden="true">·</span>
                                       <span>{asg.durationMinutes} phút</span>
                                       <span aria-hidden="true">·</span>
-                                      <span>
-                                        I: {asg.part1Count} · II: {asg.part2Count} · III: {asg.part3Count}
+                                      <span className="font-medium text-slate-700">
+                                        {getExamFormatLabel(resolveExamFormat(asg))}
                                       </span>
+                                      <span aria-hidden="true">·</span>
+                                      <span>{formatExamStructureSummary(asg)}</span>
                                       {asg.dueDateLabel && (
                                         <>
                                           <span aria-hidden="true">·</span>
@@ -1835,10 +1843,18 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                   );
                 }
 
-                const grading = gradeExam(questions, parsedAnswers);
+                const matchedAsg = rosterAssignments.find(
+                  (a) => a.id === inspectingSubmission.assignmentId,
+                );
+                const grading = gradeExam(
+                  questions,
+                  parsedAnswers,
+                  resolveExamFormat(matchedAsg, questions),
+                );
+                const objectiveTotal = Math.max(0, questions.length - (grading.essayCount || 0));
                 const visibleQuestions = questions.filter((q) => {
                   const res = grading.perQuestion[q.id];
-                  if (inspectFilter === 'wrong') return !res?.isCorrect;
+                  if (inspectFilter === 'wrong') return res?.type !== 'essay' && !res?.isCorrect;
                   if (inspectFilter === 'correct') return Boolean(res?.isCorrect);
                   return true;
                 });
@@ -1852,7 +1868,7 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                             { id: 'all', label: `Tất cả (${questions.length})` },
                             {
                               id: 'wrong',
-                              label: `Câu sai / Chưa trọn điểm (${questions.length - grading.correctCount})`,
+                              label: `Câu sai / Chưa trọn điểm (${Math.max(0, objectiveTotal - grading.correctCount)})`,
                             },
                             { id: 'correct', label: `Câu đúng (${grading.correctCount})` },
                           ] as const
@@ -1882,6 +1898,7 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                         {visibleQuestions.map((q) => {
                           const res = grading.perQuestion[q.id];
                           const ans = parsedAnswers[q.id] || {};
+                          const isEssay = q.type === 'essay' || q.part === 'TL';
                           const isFullCorrect = Boolean(res?.isCorrect);
                           const isPartial = !isFullCorrect && (res?.earnedPoints ?? 0) > 0;
 
@@ -1889,11 +1906,13 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                             <div
                               key={q.id}
                               className={`p-4 sm:p-5 rounded-xl border space-y-3 ${
-                                isFullCorrect
-                                  ? 'border-emerald-200 bg-emerald-50/25'
-                                  : isPartial
-                                    ? 'border-amber-200 bg-amber-50/30'
-                                    : 'border-red-200 bg-red-50/25'
+                                isEssay
+                                  ? 'border-blue-200 bg-blue-50/20'
+                                  : isFullCorrect
+                                    ? 'border-emerald-200 bg-emerald-50/25'
+                                    : isPartial
+                                      ? 'border-amber-200 bg-amber-50/30'
+                                      : 'border-red-200 bg-red-50/25'
                               }`}
                             >
                               <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
@@ -1902,32 +1921,38 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                                     Câu {q.order}
                                   </span>
                                   <span className="text-xs text-slate-500">
-                                    Phần {q.part}
+                                    {q.part === 'TL' ? 'Phần Tự luận' : `Phần ${q.part}`}
                                   </span>
                                 </div>
-                                <span
-                                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-semibold tabular-nums ${
-                                    isFullCorrect
-                                      ? 'bg-emerald-100 text-emerald-800'
-                                      : isPartial
-                                        ? 'bg-amber-100 text-amber-800'
-                                        : 'bg-red-100 text-red-800'
-                                  }`}
-                                >
-                                  {isFullCorrect ? (
-                                    <CheckCircle2 className="w-3.5 h-3.5" />
-                                  ) : (
-                                    <XCircle className="w-3.5 h-3.5" />
-                                  )}
-                                  <span>
-                                    {isFullCorrect
-                                      ? 'Đúng'
-                                      : isPartial
-                                        ? 'Đúng một phần'
-                                        : 'Sai / Bỏ trống'}{' '}
-                                    (+{res?.earnedPoints ?? 0}/{res?.maxPoints ?? q.points} đ)
+                                {isEssay ? (
+                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-semibold tabular-nums bg-blue-100 text-blue-800">
+                                    Tự luận · Chấm tay (Tối đa {res?.maxPoints ?? q.points} đ)
                                   </span>
-                                </span>
+                                ) : (
+                                  <span
+                                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-semibold tabular-nums ${
+                                      isFullCorrect
+                                        ? 'bg-emerald-100 text-emerald-800'
+                                        : isPartial
+                                          ? 'bg-amber-100 text-amber-800'
+                                          : 'bg-red-100 text-red-800'
+                                    }`}
+                                  >
+                                    {isFullCorrect ? (
+                                      <CheckCircle2 className="w-3.5 h-3.5" />
+                                    ) : (
+                                      <XCircle className="w-3.5 h-3.5" />
+                                    )}
+                                    <span>
+                                      {isFullCorrect
+                                        ? 'Đúng'
+                                        : isPartial
+                                          ? 'Đúng một phần'
+                                          : 'Sai / Bỏ trống'}{' '}
+                                      (+{res?.earnedPoints ?? 0}/{res?.maxPoints ?? q.points} đ)
+                                    </span>
+                                  </span>
+                                )}
                               </div>
 
                               <div className="text-sm text-slate-900 leading-relaxed">
@@ -2069,6 +2094,17 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                                       {q.shortAnswer || '—'}
                                     </strong>
                                   </span>
+                                </div>
+                              )}
+
+                              {(q.type === 'essay' || q.part === 'TL') && (
+                                <div className="p-3 rounded-lg bg-white border border-slate-200 space-y-1.5 text-xs sm:text-sm">
+                                  <div className="font-semibold text-slate-700">
+                                    Bài làm tự luận của học sinh:
+                                  </div>
+                                  <div className="whitespace-pre-wrap text-slate-900 leading-relaxed">
+                                    {ans.essayText?.trim() || '(Học sinh bỏ trống)'}
+                                  </div>
                                 </div>
                               )}
 

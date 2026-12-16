@@ -130,7 +130,14 @@ function normalizeStemFingerprint(stem: string): string {
 }
 
 function createEmptyDraft(type: QuestionType = 'mcq'): DraftBankQuestion {
-  const part: ExamPart = type === 'true_false' ? 'II' : type === 'short_answer' ? 'III' : 'I';
+  const part: ExamPart =
+    type === 'true_false'
+      ? 'II'
+      : type === 'short_answer'
+        ? 'III'
+        : type === 'essay'
+          ? 'TL'
+          : 'I';
   return {
     tempId: `draft_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     part,
@@ -174,9 +181,9 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
   const [selectedTopic, setSelectedTopic] = useState<string>('Tất cả');
   const [selectedUsageFilter, setSelectedUsageFilter] = useState<'all' | 'unused' | 'used'>('all');
   const [selectedExamId, setSelectedExamId] = useState<string>('all');
-  const [selectedType, setSelectedType] = useState<'all' | 'mcq' | 'true_false' | 'short_answer'>(
-    'all',
-  );
+  const [selectedType, setSelectedType] = useState<
+    'all' | 'mcq' | 'true_false' | 'short_answer' | 'essay'
+  >('all');
   const [onlyWithSolution, setOnlyWithSolution] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedIds, setExpandedIds] = useState<string[]>([]);
@@ -318,7 +325,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
         shortAnswer: rec.shortAnswer || '',
         explanation: rec.explanation || '',
         explanationImageUrl: rec.explanationImageUrl,
-        points: rec.part === 'II' ? 1.0 : rec.part === 'III' ? 0.5 : 0.25,
+        points: rec.part === 'II' || rec.part === 'TL' ? 1.0 : rec.part === 'III' ? 0.5 : 0.25,
         topic: rec.topic,
         sourceBankId: rec.id,
         authorId: rec.authorId,
@@ -556,9 +563,17 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
           ? 'true_false'
           : pq.type === 'short_answer' || pq.part === 'III'
             ? 'short_answer'
-            : 'mcq';
+            : pq.type === 'essay' || pq.part === 'TL'
+              ? 'essay'
+              : 'mcq';
       const qPart: ExamPart =
-        qType === 'true_false' ? 'II' : qType === 'short_answer' ? 'III' : 'I';
+        qType === 'true_false'
+          ? 'II'
+          : qType === 'short_answer'
+            ? 'III'
+            : qType === 'essay'
+              ? 'TL'
+              : 'I';
       const options = (['A', 'B', 'C', 'D'] as const).map((k) => {
         const found = pq.options?.find((o) => o.key === k);
         return { key: k, text: (found?.text || '').trim() };
@@ -735,6 +750,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
   const formatTypeLabel = (type: ExamQuestion['type']) => {
     if (type === 'true_false') return 'Phần II · Đúng/Sai';
     if (type === 'short_answer') return 'Phần III · Trả lời ngắn';
+    if (type === 'essay') return 'Phần Tự luận (TL)';
     return 'Phần I · ABCD';
   };
 
@@ -743,6 +759,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
     if (q.type === 'true_false') {
       return q.statements.map((s) => `${s.id}) ${s.isTrue ? 'Đúng' : 'Sai'}`).join(' · ');
     }
+    if (q.type === 'essay' || q.part === 'TL') return 'Tự luận (Xem hướng dẫn giải)';
     return q.shortAnswer?.trim() || 'Chưa cập nhật';
   };
 
@@ -908,7 +925,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                 value={rawLatexInput}
                 onChange={(e) => setRawLatexInput(e.target.value)}
                 rows={6}
-                placeholder="Dán 1 hoặc nhiều câu hỏi LaTeX (\begin{ex} ... \choice / \choiceTF ... \end{ex})..."
+                placeholder="Dán 1 hoặc nhiều câu hỏi LaTeX (\begin{ex}...\end{ex} hoặc tự luận \begin{bt}...\end{bt})..."
                 className="w-full rounded-xl border border-slate-300 bg-slate-50/50 focus:bg-white p-3.5 font-mono-code text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
 
@@ -1289,7 +1306,9 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                           ? 'II'
                           : nextType === 'short_answer'
                             ? 'III'
-                            : 'I';
+                            : nextType === 'essay'
+                              ? 'TL'
+                              : 'I';
                       setManualDraft((prev) => ({
                         ...prev,
                         type: nextType,
@@ -1302,6 +1321,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                     <option value="mcq">Phần I · Trắc nghiệm ABCD</option>
                     <option value="true_false">Phần II · Đúng / Sai (4 ý)</option>
                     <option value="short_answer">Phần III · Trả lời ngắn</option>
+                    <option value="essay">Phần Tự luận (TL)</option>
                   </select>
                 </div>
 
@@ -1477,6 +1497,12 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                     placeholder="VD: -1,5"
                     className="w-32 px-3 py-1.5 rounded-md border border-slate-300 font-mono-code text-sm"
                   />
+                </div>
+              )}
+
+              {manualDraft.type === 'essay' && (
+                <div className="p-3 rounded-lg bg-blue-50/60 border border-blue-200 text-xs text-blue-900">
+                  Câu tự luận không dùng đáp án A/B/C/D; hãy nhập hướng dẫn chấm / lời giải chi tiết bằng LaTeX hoặc dán ảnh bên dưới.
                 </div>
               )}
 
@@ -1727,7 +1753,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
               value={selectedType}
               onChange={(e) =>
                 setSelectedType(
-                  e.target.value as 'all' | 'mcq' | 'true_false' | 'short_answer',
+                  e.target.value as 'all' | 'mcq' | 'true_false' | 'short_answer' | 'essay',
                 )
               }
               className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
@@ -1736,6 +1762,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
               <option value="mcq">Phần I · Trắc nghiệm ABCD</option>
               <option value="true_false">Phần II · Đúng / Sai</option>
               <option value="short_answer">Phần III · Trả lời ngắn</option>
+              <option value="essay">Phần Tự luận (TL)</option>
             </select>
           </div>
 

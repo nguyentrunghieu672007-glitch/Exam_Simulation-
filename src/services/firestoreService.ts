@@ -17,7 +17,7 @@ import {
 import { getDownloadURL, ref as storageRef, uploadBytes } from 'firebase/storage';
 import { updateProfile, type User } from 'firebase/auth';
 import { db, handleFirestoreError, isUserAdmin, OperationType, storage } from '../firebase';
-import { gradeExam } from '../utils/examParser';
+import { gradeExam, resolveExamFormat } from '../utils/examParser';
 import type {
   BankQuestionRecord,
   ClassAssignment,
@@ -28,6 +28,7 @@ import type {
   ClassSubmission,
   Exam,
   ExamAttemptRecord,
+  ExamFormat,
   ExamGrade,
   ExamGradingResult,
   ExamQuestion,
@@ -35,6 +36,31 @@ import type {
   StudentEnrolledClass,
   WrongQuestionRecord,
 } from '../types/exam';
+
+function serializeAnswersSummary(answers: StudentAnswersMap): string {
+  const full = JSON.stringify(answers);
+  if (full.length <= 39000) return full;
+
+  const compact: StudentAnswersMap = {};
+  for (const [qId, ans] of Object.entries(answers)) {
+    compact[qId] = {
+      ...ans,
+      essayText: ans.essayText ? ans.essayText.slice(0, 600) : undefined,
+    };
+  }
+  const second = JSON.stringify(compact);
+  if (second.length <= 39000) return second;
+
+  const ultraCompact: StudentAnswersMap = {};
+  for (const [qId, ans] of Object.entries(compact)) {
+    ultraCompact[qId] = {
+      ...ans,
+      essayText: ans.essayText ? ans.essayText.slice(0, 120) : undefined,
+    };
+  }
+  const third = JSON.stringify(ultraCompact);
+  return third.length <= 39000 ? third : '{}';
+}
 
 function sanitizeId(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120) || `id_${Date.now()}`;
@@ -178,6 +204,8 @@ export async function saveExamWithQuestions(params: {
     const safePdfUrl = (examMeta.pdfUrl || '').trim().slice(0, 780000);
     const safePdfName = (examMeta.pdfFileName || '').trim().slice(0, 200);
     const showScoreToStudent = examMeta.showScoreToStudent !== false;
+    const examFormat = examMeta.examFormat || resolveExamFormat(examMeta, questions);
+    const essayCount = questions.filter((q) => q.part === 'TL' || q.type === 'essay').length;
 
     if (isNew) {
       await setDoc(examRef, {
@@ -186,6 +214,7 @@ export async function saveExamWithQuestions(params: {
         grade: examMeta.grade,
         sourceCode: (examMeta.sourceCode || '').slice(0, 40),
         description: (examMeta.description || '').slice(0, 600),
+        examFormat,
         durationMinutes: examMeta.durationMinutes,
         status: examMeta.status,
         pdfUrl: safePdfUrl,
@@ -195,6 +224,7 @@ export async function saveExamWithQuestions(params: {
         part1Count: questions.filter((q) => q.part === 'I').length,
         part2Count: questions.filter((q) => q.part === 'II').length,
         part3Count: questions.filter((q) => q.part === 'III').length,
+        essayCount,
         authorId: uid,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -206,6 +236,7 @@ export async function saveExamWithQuestions(params: {
         grade: examMeta.grade,
         sourceCode: (examMeta.sourceCode || '').slice(0, 40),
         description: (examMeta.description || '').slice(0, 600),
+        examFormat,
         durationMinutes: examMeta.durationMinutes,
         status: examMeta.status,
         pdfUrl: safePdfUrl,
@@ -215,6 +246,7 @@ export async function saveExamWithQuestions(params: {
         part1Count: questions.filter((q) => q.part === 'I').length,
         part2Count: questions.filter((q) => q.part === 'II').length,
         part3Count: questions.filter((q) => q.part === 'III').length,
+        essayCount,
         updatedAt: serverTimestamp(),
       });
     }
@@ -259,7 +291,10 @@ export async function saveExamWithQuestions(params: {
             text: (s.text || '').slice(0, 1500),
             isTrue: Boolean(s.isTrue),
           })),
-          points: Number(q.points ?? (q.part === 'II' ? 1.0 : q.part === 'III' ? 0.5 : 0.25)),
+          points: Number(
+            q.points ??
+              (q.part === 'II' || q.part === 'TL' ? 1.0 : q.part === 'III' ? 0.5 : 0.25),
+          ),
           authorId: uid,
           createdAt: existingCreatedAt.get(qId) || serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -343,21 +378,25 @@ export async function recordExamAttemptAndMistakes(params: {
   const attemptPath = `users/${uid}/attempts/${attemptId}`;
 
   try {
+    const safeAnswersSummary = serializeAnswersSummary(answers);
+    const safeMaxScore = Math.max(1, Math.min(100, Number(grading.maxScore || 1)));
+    const safeScore = Math.max(0, Math.min(100, Number(grading.totalScore || 0)));
+
     const attemptRef = doc(db, 'users', uid, 'attempts', attemptId);
     await setDoc(attemptRef, {
       ownerId: uid,
       examId: sanitizeId(exam.id),
       examTitle: exam.title.slice(0, 200),
       subject: exam.subject.slice(0, 60),
-      score: grading.totalScore,
-      maxScore: grading.maxScore,
+      score: safeScore,
+      maxScore: safeMaxScore,
       part1Score: grading.part1Score,
       part2Score: grading.part2Score,
       part3Score: grading.part3Score,
       correctCount: grading.correctCount,
       totalCount: grading.totalCount,
       durationSeconds: Math.max(0, Math.round(durationSeconds)),
-      answersSummary: JSON.stringify(answers).slice(0, 39000),
+      answersSummary: safeAnswersSummary,
       createdAt: serverTimestamp(),
     });
 
@@ -371,21 +410,23 @@ export async function recordExamAttemptAndMistakes(params: {
         subject: exam.subject.slice(0, 60),
         studentUid: uid,
         studentName: (studentName || 'Học sinh').slice(0, 120),
-        score: grading.totalScore,
-        maxScore: grading.maxScore,
+        score: safeScore,
+        maxScore: safeMaxScore,
         part1Score: grading.part1Score,
         part2Score: grading.part2Score,
         part3Score: grading.part3Score,
         correctCount: grading.correctCount,
         totalCount: grading.totalCount,
         durationSeconds: Math.max(0, Math.round(durationSeconds)),
-        answersSummary: JSON.stringify(answers).slice(0, 39000),
+        answersSummary: safeAnswersSummary,
         createdAt: serverTimestamp(),
       });
     }
 
-    // Save wrong or partially missed questions into revision bank
-    const wrongItems = questions.filter((q) => !grading.perQuestion[q.id]?.isCorrect);
+    // Save wrong or partially missed objective questions into revision bank (skip ungraded essays)
+    const wrongItems = questions.filter(
+      (q) => q.type !== 'essay' && q.part !== 'TL' && !grading.perQuestion[q.id]?.isCorrect,
+    );
     if (wrongItems.length > 0) {
       const batch = writeBatch(db);
       for (const q of wrongItems.slice(0, 20)) {
@@ -1038,6 +1079,7 @@ export async function assignExamToClass(params: {
     }
 
     const assignRef = doc(db, 'classrooms', classroom.id, 'assignments', assignmentId);
+    const resolvedFormat = sourceExam.examFormat || resolveExamFormat(sourceExam, questions);
     await setDoc(assignRef, {
       classId: classroom.id,
       sourceExamId: sanitizeId(sourceExam.id),
@@ -1048,6 +1090,7 @@ export async function assignExamToClass(params: {
       grade: sourceExam.grade,
       sourceCode: (sourceExam.sourceCode || '').slice(0, 40),
       description: (sourceExam.description || '').slice(0, 600),
+      examFormat: resolvedFormat,
       durationMinutes: sourceExam.durationMinutes,
       status: 'published',
       pdfUrl: (sourceExam.pdfUrl || '').slice(0, 780000),
@@ -1057,6 +1100,7 @@ export async function assignExamToClass(params: {
       part1Count: questions.filter((q) => q.part === 'I').length,
       part2Count: questions.filter((q) => q.part === 'II').length,
       part3Count: questions.filter((q) => q.part === 'III').length,
+      essayCount: questions.filter((q) => q.part === 'TL' || q.type === 'essay').length,
       authorId: user.uid,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -1091,7 +1135,10 @@ export async function assignExamToClass(params: {
             text: (s.text || '').slice(0, 1500),
             isTrue: Boolean(s.isTrue),
           })),
-          points: Number(q.part === 'II' ? 1.0 : q.part === 'III' ? 0.5 : 0.25),
+          points: Number(
+            q.points ??
+              (q.part === 'II' || q.part === 'TL' ? 1.0 : q.part === 'III' ? 0.5 : 0.25),
+          ),
           authorId: user.uid,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -1237,6 +1284,7 @@ function regradeAnswersSummary(
   rawSummary: string | undefined,
   updatedQuestions: ExamQuestion[],
   oldIdByOrder: Map<number, string>,
+  examFormat?: ExamFormat,
 ): {
   grading: ExamGradingResult;
   remappedSummary: string;
@@ -1260,10 +1308,10 @@ function regradeAnswersSummary(
     }
   }
 
-  const grading = gradeExam(updatedQuestions, remapped);
+  const grading = gradeExam(updatedQuestions, remapped, examFormat);
   return {
     grading,
-    remappedSummary: JSON.stringify(remapped).slice(0, 39000),
+    remappedSummary: serializeAnswersSummary(remapped),
   };
 }
 
@@ -1286,12 +1334,16 @@ export async function syncAndRegradeExamAssignmentsAndSubmissions(params: {
 }): Promise<RegradeResultSummary> {
   const { user, sourceExamId, examMeta, questions, previousQuestions = [] } = params;
   const cleanSourceId = sanitizeId(sourceExamId);
+  const resolvedFormat = examMeta.examFormat || resolveExamFormat(examMeta, questions);
 
   const normalizedQuestions: ExamQuestion[] = questions.map((q, i) => ({
     ...q,
     id: sanitizeId(q.id || `q_${i + 1}`),
     order: i + 1,
-    points: Number(q.points ?? (q.part === 'II' ? 1.0 : q.part === 'III' ? 0.5 : 0.25)),
+    points: Number(
+      q.points ??
+        (q.part === 'II' || q.part === 'TL' ? 1.0 : q.part === 'III' ? 0.5 : 0.25),
+    ),
   }));
 
   const defaultOldIdByOrder = new Map<number, string>();
@@ -1353,6 +1405,7 @@ export async function syncAndRegradeExamAssignmentsAndSubmissions(params: {
         grade: examMeta.grade,
         sourceCode: (examMeta.sourceCode || '').slice(0, 40),
         description: (examMeta.description || '').slice(0, 600),
+        examFormat: resolvedFormat,
         durationMinutes: examMeta.durationMinutes,
         pdfUrl: (examMeta.pdfUrl || '').trim().slice(0, 780000),
         pdfFileName: (examMeta.pdfFileName || '').trim().slice(0, 200),
@@ -1361,6 +1414,7 @@ export async function syncAndRegradeExamAssignmentsAndSubmissions(params: {
         part1Count: normalizedQuestions.filter((q) => q.part === 'I').length,
         part2Count: normalizedQuestions.filter((q) => q.part === 'II').length,
         part3Count: normalizedQuestions.filter((q) => q.part === 'III').length,
+        essayCount: normalizedQuestions.filter((q) => q.part === 'TL' || q.type === 'essay').length,
         updatedAt: serverTimestamp(),
       });
 
@@ -1444,6 +1498,7 @@ export async function syncAndRegradeExamAssignmentsAndSubmissions(params: {
           subData.answersSummary,
           normalizedQuestions,
           oldIdByOrder,
+          resolvedFormat,
         );
         if (!regraded) continue;
 
@@ -1484,6 +1539,7 @@ export async function syncAndRegradeExamAssignmentsAndSubmissions(params: {
           attData.answersSummary,
           normalizedQuestions,
           matchedOldMap,
+          resolvedFormat,
         );
         if (!regraded) continue;
         await updateDoc(attDoc.ref, {

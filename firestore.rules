@@ -310,8 +310,8 @@ service cloud.firestore {
     function isValidBankQuestion(data) {
       return data.keys().hasAll(['part', 'type', 'stem', 'options', 'statements', 'topic', 'authorId', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['part', 'type', 'stem', 'imageUrl', 'options', 'correctOption', 'statements', 'shortAnswer', 'explanation', 'explanationImageUrl', 'topic', 'sourceNote', 'usedInExamIds', 'authorId', 'createdAt', 'updatedAt'])
-        && data.part in ['I', 'II', 'III']
-        && data.type in ['mcq', 'true_false', 'short_answer']
+        && data.part in ['I', 'II', 'III', 'TL']
+        && data.type in ['mcq', 'true_false', 'short_answer', 'essay']
         && data.stem is string && data.stem.size() >= 1 && data.stem.size() <= 6000
         && data.options is list && data.options.size() <= 4
         && data.statements is list && data.statements.size() <= 4

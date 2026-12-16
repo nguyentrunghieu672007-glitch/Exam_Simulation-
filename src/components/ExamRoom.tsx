@@ -34,10 +34,13 @@ import type {
   StudentAnswersMap,
 } from '../types/exam';
 import {
+  formatExamStructureSummary,
+  getExamFormatLabel,
   getSafePdfHref,
   gradeExam,
   isValidShortAnswerFormat,
   normalizeShortAnswer,
+  resolveExamFormat,
 } from '../utils/examParser';
 import { ExamPdfPrintModal } from './ExamPdfPrintModal';
 import { MathText } from './MathText';
@@ -206,6 +209,9 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
       const count = Object.keys(a.tfChoices || {}).length;
       return count === 4;
     }
+    if (q.type === 'essay' || q.part === 'TL') {
+      return Boolean(a.essayText && a.essayText.trim().length > 0);
+    }
     return Boolean(a.shortInput && a.shortInput.trim().length > 0);
   };
 
@@ -233,9 +239,17 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
     () => questions.filter((q) => q.part === 'III'),
     [questions],
   );
+  const essayQuestions = useMemo(
+    () => questions.filter((q) => q.part === 'TL' || q.type === 'essay'),
+    [questions],
+  );
+  const examFormat = useMemo(
+    () => resolveExamFormat(exam, questions),
+    [exam, questions],
+  );
 
   const handleFinalizeSubmit = () => {
-    const result = gradeExam(questions, answers);
+    const result = gradeExam(questions, answers, examFormat);
     const elapsed = Math.max(1, totalSeconds - secondsLeft);
     setSubmittedResult(result);
     setShowSubmitConfirm(false);
@@ -279,6 +293,14 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
     setAnswers((prev) => ({
       ...prev,
       [questionId]: { ...prev[questionId], shortInput: cleaned },
+    }));
+  };
+
+  const setEssayAnswer = (questionId: string, rawVal: string) => {
+    if (submittedResult) return;
+    setAnswers((prev) => ({
+      ...prev,
+      [questionId]: { ...prev[questionId], essayText: rawVal.slice(0, 6000) },
     }));
   };
 
@@ -340,7 +362,9 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                 ? 'Phần I: Trắc nghiệm ABCD'
                 : q.part === 'II'
                   ? 'Phần II: Đúng / Sai'
-                  : 'Phần III: Trả lời ngắn'}
+                  : q.part === 'TL' || q.type === 'essay'
+                    ? `Phần Tự luận (${q.points} đ)`
+                    : 'Phần III: Trả lời ngắn'}
             </span>
             {q.topic && (
               <>
@@ -352,32 +376,40 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
 
           <div className="flex items-center gap-2">
             {submittedResult && canShowScore && gradeInfo && (
-              <span
-                className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-md ${
-                  gradeInfo.isCorrect
-                    ? 'bg-emerald-50 text-emerald-700'
-                    : gradeInfo.earnedPoints > 0
-                      ? 'bg-amber-50 text-amber-700'
-                      : 'bg-red-50 text-red-700'
-                }`}
-              >
-                {gradeInfo.isCorrect ? (
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                ) : (
-                  <XCircle className="w-3.5 h-3.5" />
-                )}
-                <span>
-                  {gradeInfo.isCorrect
-                    ? 'Đúng'
-                    : gradeInfo.earnedPoints > 0
-                      ? 'Đúng một phần'
-                      : 'Sai'}
+              gradeInfo.type === 'essay' ? (
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-md bg-blue-50 text-blue-800">
+                  <span>Tự luận · Chờ chấm</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="tabular-nums">Tối đa {gradeInfo.maxPoints} đ</span>
                 </span>
-                <span aria-hidden="true">·</span>
-                <span className="tabular-nums">
-                  +{gradeInfo.earnedPoints}/{gradeInfo.maxPoints} đ
+              ) : (
+                <span
+                  className={`inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-md ${
+                    gradeInfo.isCorrect
+                      ? 'bg-emerald-50 text-emerald-700'
+                      : gradeInfo.earnedPoints > 0
+                        ? 'bg-amber-50 text-amber-700'
+                        : 'bg-red-50 text-red-700'
+                  }`}
+                >
+                  {gradeInfo.isCorrect ? (
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                  ) : (
+                    <XCircle className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {gradeInfo.isCorrect
+                      ? 'Đúng'
+                      : gradeInfo.earnedPoints > 0
+                        ? 'Đúng một phần'
+                        : 'Sai'}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="tabular-nums">
+                    +{gradeInfo.earnedPoints}/{gradeInfo.maxPoints} đ
+                  </span>
                 </span>
-              </span>
+              )
             )}
 
             {!submittedResult && (
@@ -678,67 +710,113 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
           </div>
         )}
 
+        {/* PART TL: ESSAY TEXT RESPONSE */}
+        {(q.type === 'essay' || q.part === 'TL') && (
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-medium text-slate-600">
+                Bài làm tự luận (trình bày lời giải / đáp số chi tiết để nộp bài)
+              </span>
+              <span className="text-xs text-slate-500 tabular-nums">
+                {(ans.essayText || '').length}/6000 ký tự
+              </span>
+            </div>
+
+            <textarea
+              rows={6}
+              disabled={Boolean(submittedResult)}
+              value={ans.essayText || ''}
+              onChange={(e) => setEssayAnswer(q.id, e.target.value)}
+              placeholder="Nhập lời giải, các bước biến đổi và kết luận của bạn tại đây..."
+              className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:bg-slate-100 disabled:text-slate-700"
+            />
+
+            {!submittedResult && ans.essayText && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setEssayAnswer(q.id, '')}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:bg-slate-100"
+                >
+                  Xóa nội dung
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Exact Right/Wrong & Correct Answer Block after Submission (No AI Explanations) */}
         {submittedResult && canShowScore && gradeInfo && (
           <div className="pt-3 border-t border-slate-100">
-            <div
-              className={`rounded-lg border px-4 py-3 text-sm flex flex-wrap items-center justify-between gap-2 ${
-                gradeInfo.isCorrect
-                  ? 'border-emerald-200 bg-emerald-50/60 text-emerald-900'
-                  : gradeInfo.earnedPoints > 0
-                    ? 'border-amber-200 bg-amber-50/60 text-amber-950'
-                    : 'border-red-200 bg-red-50/60 text-red-900'
-              }`}
-            >
-              <div className="flex flex-wrap items-center gap-2 font-medium">
-                <span>
-                  {gradeInfo.isCorrect
-                    ? 'Kết quả: Đúng'
-                    : gradeInfo.earnedPoints > 0
-                      ? `Kết quả: Đúng ${gradeInfo.tfCorrectSubCount ?? 0}/4 ý (Sai ${gradeInfo.tfWrongSubCount ?? 0} ý)`
-                      : 'Kết quả: Sai'}
+            {gradeInfo.type === 'essay' ? (
+              <div className="rounded-lg border border-blue-200 bg-blue-50/60 text-blue-950 px-4 py-3 text-sm flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium">
+                  Bài tự luận đã được ghi nhận · Chờ giáo viên chấm hoặc tự đối chiếu với hướng dẫn giải bên dưới.
                 </span>
-                <span aria-hidden="true">·</span>
-                {q.type === 'mcq' && (
-                  <span>
-                    Đáp án chính xác:{' '}
-                    <strong className="font-mono-code">
-                      {q.correctOption || 'Chưa cập nhật'}
-                    </strong>
-                    {ans.mcqChoice && ans.mcqChoice !== q.correctOption && (
-                      <span className="text-xs ml-2 opacity-80">
-                        (Bạn chọn: {ans.mcqChoice})
-                      </span>
-                    )}
-                    {!ans.mcqChoice && (
-                      <span className="text-xs ml-2 opacity-80">(Bạn bỏ trống)</span>
-                    )}
-                  </span>
-                )}
-                {q.type === 'true_false' && (
-                  <span>
-                    Đáp án chính xác:{' '}
-                    <strong className="font-mono-code">
-                      {q.statements
-                        .map((st) => `${st.id}) ${st.isTrue ? 'Đúng' : 'Sai'}`)
-                        .join(' · ')}
-                    </strong>
-                  </span>
-                )}
-                {q.type === 'short_answer' && (
-                  <span>
-                    Đáp án chính xác:{' '}
-                    <strong className="font-mono-code">
-                      {q.shortAnswer || 'Chưa cập nhật'}
-                    </strong>
-                  </span>
-                )}
+                <span className="text-xs font-mono-code font-semibold tabular-nums">
+                  Thang tối đa: {gradeInfo.maxPoints} điểm
+                </span>
               </div>
+            ) : (
+              <div
+                className={`rounded-lg border px-4 py-3 text-sm flex flex-wrap items-center justify-between gap-2 ${
+                  gradeInfo.isCorrect
+                    ? 'border-emerald-200 bg-emerald-50/60 text-emerald-900'
+                    : gradeInfo.earnedPoints > 0
+                      ? 'border-amber-200 bg-amber-50/60 text-amber-950'
+                      : 'border-red-200 bg-red-50/60 text-red-900'
+                }`}
+              >
+                <div className="flex flex-wrap items-center gap-2 font-medium">
+                  <span>
+                    {gradeInfo.isCorrect
+                      ? 'Kết quả: Đúng'
+                      : gradeInfo.earnedPoints > 0
+                        ? `Kết quả: Đúng ${gradeInfo.tfCorrectSubCount ?? 0}/4 ý (Sai ${gradeInfo.tfWrongSubCount ?? 0} ý)`
+                        : 'Kết quả: Sai'}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  {q.type === 'mcq' && (
+                    <span>
+                      Đáp án chính xác:{' '}
+                      <strong className="font-mono-code">
+                        {q.correctOption || 'Chưa cập nhật'}
+                      </strong>
+                      {ans.mcqChoice && ans.mcqChoice !== q.correctOption && (
+                        <span className="text-xs ml-2 opacity-80">
+                          (Bạn chọn: {ans.mcqChoice})
+                        </span>
+                      )}
+                      {!ans.mcqChoice && (
+                        <span className="text-xs ml-2 opacity-80">(Bạn bỏ trống)</span>
+                      )}
+                    </span>
+                  )}
+                  {q.type === 'true_false' && (
+                    <span>
+                      Đáp án chính xác:{' '}
+                      <strong className="font-mono-code">
+                        {q.statements
+                          .map((st) => `${st.id}) ${st.isTrue ? 'Đúng' : 'Sai'}`)
+                          .join(' · ')}
+                      </strong>
+                    </span>
+                  )}
+                  {q.type === 'short_answer' && (
+                    <span>
+                      Đáp án chính xác:{' '}
+                      <strong className="font-mono-code">
+                        {q.shortAnswer || 'Chưa cập nhật'}
+                      </strong>
+                    </span>
+                  )}
+                </div>
 
-              <span className="text-xs font-mono-code font-semibold tabular-nums">
-                +{gradeInfo.earnedPoints}/{gradeInfo.maxPoints} điểm
-              </span>
-            </div>
+                <span className="text-xs font-mono-code font-semibold tabular-nums">
+                  +{gradeInfo.earnedPoints}/{gradeInfo.maxPoints} điểm
+                </span>
+              </div>
+            )}
 
             {(q.explanation?.trim() || q.explanationImageUrl) && (
               <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50/40 px-4 py-3.5 space-y-2">
@@ -799,11 +877,17 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
 
             let btnStyle = 'bg-white border-slate-200 text-slate-700 hover:border-slate-400';
             if (submittedResult && canShowScore && gradeInfo) {
-              btnStyle = gradeInfo.isCorrect
-                ? 'bg-emerald-600 border-emerald-600 text-white'
-                : gradeInfo.earnedPoints > 0
-                  ? 'bg-amber-500 border-amber-500 text-white'
-                  : 'bg-red-600 border-red-600 text-white';
+              if (gradeInfo.type === 'essay') {
+                btnStyle = answered
+                  ? 'bg-blue-600 border-blue-600 text-white'
+                  : 'bg-slate-100 border-slate-300 text-slate-700';
+              } else {
+                btnStyle = gradeInfo.isCorrect
+                  ? 'bg-emerald-600 border-emerald-600 text-white'
+                  : gradeInfo.earnedPoints > 0
+                    ? 'bg-amber-500 border-amber-500 text-white'
+                    : 'bg-red-600 border-red-600 text-white';
+              }
             } else if (answered) {
               btnStyle = 'bg-blue-700 border-blue-700 text-white';
             } else if (partial) {
@@ -837,7 +921,10 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
   const filteredQuestionsForReview = useMemo(() => {
     if (!submittedResult || !canShowScore) return questions;
     if (reviewFilter === 'wrong') {
-      return questions.filter((q) => !submittedResult.perQuestion[q.id]?.isCorrect);
+      return questions.filter((q) => {
+        const res = submittedResult.perQuestion[q.id];
+        return res?.type !== 'essay' && !res?.isCorrect;
+      });
     }
     if (reviewFilter === 'correct') {
       return questions.filter((q) => submittedResult.perQuestion[q.id]?.isCorrect);
@@ -962,17 +1049,24 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
           <section className="max-w-2xl mx-auto bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6 my-4">
             <div className="space-y-2">
               <div className="text-xs font-semibold text-blue-700">
-                Chuẩn bị vào phòng thi · {exam.subject}
+                Chuẩn bị vào phòng thi · {exam.subject} · {getExamFormatLabel(examFormat)}
               </div>
               <h2 className="text-2xl font-display font-bold text-slate-900">
                 {exam.title}
               </h2>
               <p className="text-sm text-slate-600 leading-relaxed">
-                Thời gian làm bài: <strong className="text-slate-900">{exam.durationMinutes} phút</strong> · Tổng số:{' '}
-                <strong className="text-slate-900">{questions.length} câu hỏi</strong>{' '}
-                <span className="text-slate-500">
-                  (Phần I: {part1Questions.length} · Phần II: {part2Questions.length} · Phần III: {part3Questions.length})
-                </span>
+                Thời gian làm bài: <strong className="text-slate-900">{exam.durationMinutes} phút</strong> · Cấu trúc:{' '}
+                <strong className="text-slate-900">
+                  {formatExamStructureSummary({
+                    ...exam,
+                    examFormat,
+                    part1Count: part1Questions.length,
+                    part2Count: part2Questions.length,
+                    part3Count: part3Questions.length,
+                    essayCount: essayQuestions.length,
+                    totalQuestions: questions.length,
+                  })}
+                </strong>
                 . Đồng hồ sẽ bắt đầu đếm ngược khi bạn bấm &quot;Bắt đầu làm bài ngay&quot;.
               </p>
             </div>
@@ -1091,85 +1185,131 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
             {submittedResult && (
               canShowScore ? (
                 <section className="bg-white border border-slate-200 rounded-xl p-6 mb-6 space-y-5">
-                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-slate-100">
-                    <div>
-                      <div className="text-xs font-medium text-emerald-700 mb-1">
-                        Đã chấm điểm theo quy chuẩn THPT 2025
-                      </div>
-                      <h2 className="text-2xl font-display font-bold text-slate-900">
-                        Kết quả bài thi của bạn
-                      </h2>
-                      <p className="text-xs text-slate-500 mt-1">
-                        Trắc nghiệm ABCD: 0,25đ/câu · Đúng/Sai: sai 0 ý 1,0đ, sai 1 ý 0,5đ, sai 2 ý 0,25đ, sai 3 ý 0,1đ, sai 4 ý 0đ · Trả lời ngắn: 0,5đ/câu
-                      </p>
-                    </div>
-                    <div className="flex items-baseline gap-2">
-                      <span className="text-4xl font-display font-bold text-blue-700 tabular-nums">
-                        {submittedResult.totalScore}
-                      </span>
-                      <span className="text-sm text-slate-500 tabular-nums">
-                        / {submittedResult.maxScore} điểm
-                      </span>
-                    </div>
-                  </div>
+                  {(() => {
+                    const essayCnt = submittedResult.essayCount || 0;
+                    const objectiveCnt = Math.max(0, submittedResult.totalCount - essayCnt);
+                    const isPureEssay = essayCnt > 0 && objectiveCnt === 0;
+                    const objectiveWrong = Math.max(0, objectiveCnt - submittedResult.correctCount);
 
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                    <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
-                      <div className="text-xs text-slate-500">Phần I (ABCD)</div>
-                      <div className="text-lg font-display font-bold text-slate-900 tabular-nums mt-0.5">
-                        {submittedResult.part1Score} đ
-                      </div>
-                    </div>
-                    <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
-                      <div className="text-xs text-slate-500">Phần II (Đúng/Sai)</div>
-                      <div className="text-lg font-display font-bold text-slate-900 tabular-nums mt-0.5">
-                        {submittedResult.part2Score} đ
-                      </div>
-                    </div>
-                    <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
-                      <div className="text-xs text-slate-500">Phần III (Trả lời ngắn)</div>
-                      <div className="text-lg font-display font-bold text-slate-900 tabular-nums mt-0.5">
-                        {submittedResult.part3Score} đ
-                      </div>
-                    </div>
-                    <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
-                      <div className="text-xs text-slate-500">Số câu đúng trọn vẹn</div>
-                      <div className="text-lg font-display font-bold text-slate-900 tabular-nums mt-0.5">
-                        {submittedResult.correctCount} / {submittedResult.totalCount}
-                      </div>
-                    </div>
-                  </div>
+                    return (
+                      <>
+                        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-slate-100">
+                          <div>
+                            <div className="text-xs font-medium text-emerald-700 mb-1">
+                              {isPureEssay
+                                ? 'Đã ghi nhận bài làm tự luận · Chờ giáo viên chấm'
+                                : essayCnt > 0
+                                  ? `Đã chấm phần trắc nghiệm (${submittedResult.objectiveMaxScore}đ) · ${essayCnt} câu tự luận (${submittedResult.essayMaxScore}đ) chờ chấm`
+                                  : examFormat === 'full_mcq'
+                                    ? `Đã chấm điểm trắc nghiệm ABCD (${questions.length} câu)`
+                                    : 'Đã chấm điểm theo quy chuẩn THPT 2025'}
+                            </div>
+                            <h2 className="text-2xl font-display font-bold text-slate-900">
+                              Kết quả bài thi của bạn
+                            </h2>
+                            <p className="text-xs text-slate-500 mt-1">
+                              {isPureEssay
+                                ? 'Đối chiếu lời giải chi tiết hoặc hướng dẫn chấm ở từng câu bên dưới.'
+                                : examFormat === 'thpt_2025'
+                                  ? 'Trắc nghiệm ABCD: 0,25đ/câu · Đúng/Sai: sai 0 ý 1,0đ, sai 1 ý 0,5đ, sai 2 ý 0,25đ, sai 3 ý 0,1đ, sai 4 ý 0đ · Trả lời ngắn: 0,5đ/câu'
+                                  : `Cấu trúc ${getExamFormatLabel(examFormat)} · Thang điểm tổng ${submittedResult.maxScore}đ.`}
+                            </p>
+                          </div>
+                          <div className="flex items-baseline gap-2">
+                            {isPureEssay ? (
+                              <span className="text-xl sm:text-2xl font-display font-bold text-blue-700 tabular-nums">
+                                Chờ chấm ({submittedResult.maxScore} đ)
+                              </span>
+                            ) : (
+                              <>
+                                <span className="text-4xl font-display font-bold text-blue-700 tabular-nums">
+                                  {submittedResult.totalScore}
+                                </span>
+                                <span className="text-sm text-slate-500 tabular-nums">
+                                  / {essayCnt > 0 ? `${submittedResult.objectiveMaxScore}đ TN (Tổng ${submittedResult.maxScore}đ)` : `${submittedResult.maxScore} điểm`}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                    <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-                      {(
-                        [
-                          { id: 'all', label: `Tất cả (${questions.length})` },
-                          {
-                            id: 'wrong',
-                            label: `Cần xem lại (${questions.length - submittedResult.correctCount})`,
-                          },
-                          { id: 'correct', label: `Đúng (${submittedResult.correctCount})` },
-                        ] as const
-                      ).map((tab) => (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          onClick={() => setReviewFilter(tab.id)}
-                          className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                            reviewFilter === tab.id
-                              ? 'bg-white text-slate-900 shadow-sm'
-                              : 'text-slate-600 hover:text-slate-900'
-                          }`}
-                        >
-                          {tab.label}
-                        </button>
-                      ))}
-                    </div>
-                    <span className="text-xs text-slate-500">
-                      Các câu chưa đạt điểm tối đa đã được tự động lưu vào mục Ôn tập sai.
-                    </span>
-                  </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                          {part1Questions.length > 0 && (
+                            <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
+                              <div className="text-xs text-slate-500">
+                                {examFormat === 'full_mcq' ? 'Trắc nghiệm ABCD' : 'Phần I (ABCD)'}
+                              </div>
+                              <div className="text-lg font-display font-bold text-slate-900 tabular-nums mt-0.5">
+                                {submittedResult.part1Score} đ
+                              </div>
+                            </div>
+                          )}
+                          {part2Questions.length > 0 && (
+                            <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
+                              <div className="text-xs text-slate-500">Phần II (Đúng/Sai)</div>
+                              <div className="text-lg font-display font-bold text-slate-900 tabular-nums mt-0.5">
+                                {submittedResult.part2Score} đ
+                              </div>
+                            </div>
+                          )}
+                          {part3Questions.length > 0 && (
+                            <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
+                              <div className="text-xs text-slate-500">Phần III (Trả lời ngắn)</div>
+                              <div className="text-lg font-display font-bold text-slate-900 tabular-nums mt-0.5">
+                                {submittedResult.part3Score} đ
+                              </div>
+                            </div>
+                          )}
+                          {essayCnt > 0 && (
+                            <div className="p-3.5 rounded-lg bg-blue-50/70 border border-blue-200">
+                              <div className="text-xs text-blue-800">Tự luận ({essayCnt} câu)</div>
+                              <div className="text-base font-display font-bold text-blue-900 tabular-nums mt-0.5">
+                                Chờ chấm ({submittedResult.essayMaxScore}đ)
+                              </div>
+                            </div>
+                          )}
+                          {objectiveCnt > 0 && (
+                            <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
+                              <div className="text-xs text-slate-500">Số câu đúng trọn vẹn</div>
+                              <div className="text-lg font-display font-bold text-slate-900 tabular-nums mt-0.5">
+                                {submittedResult.correctCount} / {objectiveCnt}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        {objectiveCnt > 0 && (
+                          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                            <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                              {(
+                                [
+                                  { id: 'all', label: `Tất cả (${questions.length})` },
+                                  { id: 'wrong', label: `Cần xem lại (${objectiveWrong})` },
+                                  { id: 'correct', label: `Đúng (${submittedResult.correctCount})` },
+                                ] as const
+                              ).map((tab) => (
+                                <button
+                                  key={tab.id}
+                                  type="button"
+                                  onClick={() => setReviewFilter(tab.id)}
+                                  className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                                    reviewFilter === tab.id
+                                      ? 'bg-white text-slate-900 shadow-sm'
+                                      : 'text-slate-600 hover:text-slate-900'
+                                  }`}
+                                >
+                                  {tab.label}
+                                </button>
+                              ))}
+                            </div>
+                            <span className="text-xs text-slate-500">
+                              Các câu trắc nghiệm chưa đạt điểm tối đa đã được tự động lưu vào mục Ôn tập sai.
+                            </span>
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
                 </section>
               ) : (
                 <section className="bg-white border border-slate-200 rounded-xl p-6 mb-6 space-y-3">
@@ -1432,6 +1572,10 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                     isCompactNav ? 'Phần III' : 'Phần III · Trả lời ngắn',
                     part3Questions,
                   )}
+                  {renderNavigatorGroup(
+                    isCompactNav ? 'Tự luận' : 'Phần Tự luận',
+                    essayQuestions,
+                  )}
                 </div>
 
                 <div
@@ -1484,6 +1628,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
               {renderNavigatorGroup('Phần I · Trắc nghiệm ABCD', part1Questions, true)}
               {renderNavigatorGroup('Phần II · Đúng / Sai', part2Questions, true)}
               {renderNavigatorGroup('Phần III · Trả lời ngắn', part3Questions, true)}
+              {renderNavigatorGroup('Phần Tự luận', essayQuestions, true)}
             </div>
           </div>
         </div>
@@ -1593,6 +1738,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
           examTitle={exam.title}
           subject={exam.subject}
           grade={exam.grade}
+          examFormat={examFormat}
           sourceCode={exam.sourceCode}
           durationMinutes={exam.durationMinutes}
           questions={questions}

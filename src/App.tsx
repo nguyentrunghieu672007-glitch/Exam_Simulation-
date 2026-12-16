@@ -45,7 +45,13 @@ import type {
   StudentAnswersMap,
   WrongQuestionRecord,
 } from './types/exam';
-import { getGradeLabel, getSafePdfHref } from './utils/examParser';
+import {
+  formatExamStructureSummary,
+  getExamFormatLabel,
+  getGradeLabel,
+  getSafePdfHref,
+  resolveExamFormat,
+} from './utils/examParser';
 
 type AppTab = 'library' | 'questions' | 'classes' | 'revision' | 'history' | 'admin';
 
@@ -315,7 +321,14 @@ function MainApp() {
     const questions: ExamQuestion[] = items.slice(0, 20).map((item, idx) => ({
       id: item.id,
       order: idx + 1,
-      part: item.type === 'true_false' ? 'II' : item.type === 'short_answer' ? 'III' : 'I',
+      part:
+        item.type === 'true_false'
+          ? 'II'
+          : item.type === 'short_answer'
+            ? 'III'
+            : item.type === 'essay'
+              ? 'TL'
+              : 'I',
       type: item.type,
       stem: item.stem,
       imageUrl: item.imageUrl,
@@ -326,7 +339,12 @@ function MainApp() {
       explanation: item.explanation,
       explanationImageUrl: item.explanationImageUrl,
       topic: item.topic,
-      points: item.type === 'true_false' ? 1.0 : item.type === 'short_answer' ? 0.5 : 0.25,
+      points:
+        item.type === 'true_false' || item.type === 'essay'
+          ? 1.0
+          : item.type === 'short_answer'
+            ? 0.5
+            : 0.25,
     }));
 
     const drillExam: Exam = {
@@ -334,12 +352,14 @@ function MainApp() {
       title: `Đề ôn tập các câu sai (${questions.length} câu)`,
       subject: items[0]?.subject || 'Tổng hợp',
       grade: 'THPTQG',
+      examFormat: resolveExamFormat(undefined, questions),
       durationMinutes: Math.max(15, questions.length * 3),
       status: 'published',
       totalQuestions: questions.length,
       part1Count: questions.filter((q) => q.part === 'I').length,
       part2Count: questions.filter((q) => q.part === 'II').length,
       part3Count: questions.filter((q) => q.part === 'III').length,
+      essayCount: questions.filter((q) => q.part === 'TL' || q.type === 'essay').length,
       authorId: user?.uid || 'guest',
       isSample: true,
     };
@@ -356,12 +376,14 @@ function MainApp() {
       title,
       subject,
       grade: 'THPTQG',
+      examFormat: resolveExamFormat(undefined, questions),
       durationMinutes: Math.max(15, questions.length * 3),
       status: 'published',
       totalQuestions: questions.length,
       part1Count: questions.filter((q) => q.part === 'I').length,
       part2Count: questions.filter((q) => q.part === 'II').length,
       part3Count: questions.filter((q) => q.part === 'III').length,
+      essayCount: questions.filter((q) => q.part === 'TL' || q.type === 'essay').length,
       authorId: user?.uid || 'guest',
       isSample: true,
     };
@@ -493,7 +515,7 @@ function MainApp() {
                     Luyện đề thi hiệu quả thông minh
                   </h1>
                   <p className="text-sm sm:text-base text-slate-600 leading-relaxed max-w-2xl">
-                    Làm bài trực tuyến với đồng hồ đếm ngược, bảng điều hướng câu hỏi, hỗ trợ hình vẽ phóng to và đầy đủ 3 dạng thức: Trắc nghiệm ABCD, Đúng/Sai 4 ý và Trả lời ngắn.
+                    Làm bài trực tuyến với đồng hồ đếm ngược, bảng điều hướng câu hỏi, hỗ trợ hình vẽ phóng to và đầy đủ các dạng đề: THPT 2025, Full Trắc nghiệm, Full Tự luận hoặc Hỗn hợp.
                   </p>
                 </div>
 
@@ -561,7 +583,7 @@ function MainApp() {
               <div className="bg-white border border-slate-200 rounded-xl p-4">
                 <div className="text-xs text-slate-500">Cấu trúc đề hỗ trợ</div>
                 <div className="text-sm font-semibold text-slate-900 mt-2">
-                  ABCD · Đúng/Sai · Trả lời ngắn
+                  THPT 2025 · Full TN · Full TL · Hỗn hợp
                 </div>
               </div>
             </section>
@@ -652,6 +674,10 @@ function MainApp() {
                               <span className="font-semibold text-blue-700">{exam.subject}</span>
                               <span aria-hidden="true">·</span>
                               <span>{getGradeLabel(exam.grade)}</span>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-medium text-slate-700">
+                                {getExamFormatLabel(resolveExamFormat(exam))}
+                              </span>
                               {exam.isPersonal && (
                                 <>
                                   <span aria-hidden="true">·</span>
@@ -722,9 +748,7 @@ function MainApp() {
                               <Clock className="w-3.5 h-3.5" />
                               {exam.durationMinutes} phút
                             </span>
-                            <span>
-                              I: {exam.part1Count} · II: {exam.part2Count} · III: {exam.part3Count}
-                            </span>
+                            <span>{formatExamStructureSummary(exam)}</span>
                           </div>
 
                           <div className="flex items-center gap-2">

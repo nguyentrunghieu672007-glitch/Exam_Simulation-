@@ -11,14 +11,15 @@ import {
   Square,
   X,
 } from 'lucide-react';
-import type { ExamGrade, ExamQuestion } from '../types/exam';
-import { getGradeLabel } from '../utils/examParser';
+import type { ExamFormat, ExamGrade, ExamQuestion } from '../types/exam';
+import { getGradeLabel, resolveExamFormat } from '../utils/examParser';
 import { MathText } from './MathText';
 
 interface ExamPdfPrintModalProps {
   examTitle: string;
   subject: string;
   grade: ExamGrade;
+  examFormat?: ExamFormat;
   sourceCode?: string;
   durationMinutes: number;
   questions: ExamQuestion[];
@@ -56,6 +57,7 @@ export const ExamPdfPrintModal: React.FC<ExamPdfPrintModalProps> = ({
   examTitle,
   subject,
   grade,
+  examFormat,
   sourceCode,
   durationMinutes,
   questions,
@@ -97,6 +99,14 @@ export const ExamPdfPrintModal: React.FC<ExamPdfPrintModalProps> = ({
     () => sortedQuestions.filter((q) => q.part === 'III'),
     [sortedQuestions],
   );
+  const essayQuestions = useMemo(
+    () => sortedQuestions.filter((q) => q.part === 'TL' || q.type === 'essay'),
+    [sortedQuestions],
+  );
+  const effectiveFormat = useMemo(
+    () => resolveExamFormat(examFormat ? { examFormat } : undefined, sortedQuestions),
+    [examFormat, sortedQuestions],
+  );
 
   const blocks = useMemo<PrintBlock[]>(() => {
     const list: PrintBlock[] = [];
@@ -133,7 +143,13 @@ export const ExamPdfPrintModal: React.FC<ExamPdfPrintModalProps> = ({
           >
             <div style={{ textAlign: 'center', width: '42%' }}>
               <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase' }}>
-                ĐỀ LUYỆN TẬP CHUẨN GDPT 2018
+                {effectiveFormat === 'full_mcq'
+                  ? 'ĐỀ THI TRẮC NGHIỆM ABCD'
+                  : effectiveFormat === 'full_essay'
+                    ? 'ĐỀ THI TỰ LUẬN'
+                    : effectiveFormat === 'mixed'
+                      ? 'ĐỀ KIỂM TRA TỔNG HỢP'
+                      : 'ĐỀ LUYỆN TẬP CHUẨN THPT 2025'}
               </div>
               <div
                 style={{
@@ -227,7 +243,10 @@ export const ExamPdfPrintModal: React.FC<ExamPdfPrintModalProps> = ({
             >
               <div style={{ display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
                 <span style={{ fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}>
-                  Câu {q.order}.
+                  {effectiveFormat === 'full_essay' && (q.type === 'essay' || q.part === 'TL')
+                    ? `Bài ${q.order}`
+                    : `Câu ${q.order}`}
+                  {(q.type === 'essay' || q.part === 'TL') ? ` (${q.points}đ)` : ''}.
                 </span>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <MathText text={q.stem} />
@@ -368,6 +387,29 @@ export const ExamPdfPrintModal: React.FC<ExamPdfPrintModalProps> = ({
                   )}
                 </div>
               )}
+
+              {(q.type === 'essay' || q.part === 'TL') && (
+                <div style={{ marginTop: '8px', paddingLeft: '14px' }}>
+                  {includeAnswers ? (
+                    <div style={{ fontSize: '11.5px', fontWeight: 600, color: '#1d4ed8' }}>
+                      Hướng dẫn chấm ({q.points} điểm): Xem mục Hướng dẫn giải chi tiết bên dưới.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginTop: '6px' }}>
+                      {[0, 1, 2, 3].map((line) => (
+                        <div
+                          key={line}
+                          style={{
+                            borderBottom: '1px dotted #cbd5e1',
+                            height: '12px',
+                            width: '100%',
+                          }}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           );
         },
@@ -447,6 +489,34 @@ export const ExamPdfPrintModal: React.FC<ExamPdfPrintModalProps> = ({
         ),
       });
       part3Questions.forEach(pushQuestionBlock);
+    }
+
+    if (essayQuestions.length > 0) {
+      const totalEssayPoints = Number(
+        essayQuestions.reduce((acc, q) => acc + (q.points || 1), 0).toFixed(2),
+      );
+      list.push({
+        id: 'part_TL',
+        keepWithNext: true,
+        render: () => (
+          <div
+            style={{
+              marginTop: '10px',
+              marginBottom: '8px',
+              fontSize: '13px',
+              fontWeight: 700,
+              color: '#0f172a',
+            }}
+          >
+            {effectiveFormat === 'full_essay' ? 'PHẦN TỰ LUẬN' : 'PHẦN TỰ LUẬN'}.{' '}
+            <span style={{ fontWeight: 400, fontStyle: 'italic' }}>
+              Thí sinh trình bày lời giải chi tiết ({essayQuestions.length} câu · Tổng{' '}
+              {totalEssayPoints} điểm).
+            </span>
+          </div>
+        ),
+      });
+      essayQuestions.forEach(pushQuestionBlock);
     }
 
     // End of exam line
@@ -595,6 +665,40 @@ export const ExamPdfPrintModal: React.FC<ExamPdfPrintModalProps> = ({
                 </div>
               </div>
             )}
+
+            {essayQuestions.length > 0 && (
+              <div style={{ marginTop: '6px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 700, marginBottom: '4px' }}>
+                  Phần Tự luận (Thang điểm):
+                </div>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                    gap: '4px',
+                    fontSize: '11.5px',
+                  }}
+                >
+                  {essayQuestions.map((q) => (
+                    <div
+                      key={q.id}
+                      style={{
+                        border: '1px solid #cbd5e1',
+                        padding: '4px 6px',
+                        borderRadius: '4px',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                      }}
+                    >
+                      <span style={{ fontWeight: 600 }}>Câu {q.order}:</span>
+                      <span style={{ fontWeight: 700, color: '#1d4ed8' }}>
+                        {q.points} điểm
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         ),
       });
@@ -670,12 +774,14 @@ export const ExamPdfPrintModal: React.FC<ExamPdfPrintModalProps> = ({
     examTitle,
     subject,
     grade,
+    effectiveFormat,
     sourceCode,
     durationMinutes,
     sortedQuestions,
     part1Questions,
     part2Questions,
     part3Questions,
+    essayQuestions,
     includeAnswers,
   ]);
 

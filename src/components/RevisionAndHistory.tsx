@@ -247,6 +247,11 @@ export const RevisionBankView: React.FC<RevisionBankProps> = ({
                           </span>
                         </div>
                       )}
+                      {item.type === 'essay' && (
+                        <div className="font-semibold">
+                          Dạng tự luận — Đối chiếu hướng dẫn giải chi tiết bên dưới.
+                        </div>
+                      )}
                     </div>
 
                     {(item.explanation?.trim() || item.explanationImageUrl) && (

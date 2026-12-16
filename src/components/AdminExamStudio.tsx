@@ -34,6 +34,7 @@ import {
 } from '../services/firestoreService';
 import type {
   Exam,
+  ExamFormat,
   ExamGrade,
   ExamPart,
   ExamQuestion,
@@ -45,13 +46,17 @@ import {
   applyAnswerKeyToQuestions,
   buildExamSummaryCounts,
   compressQuestionImage,
+  EXAM_FORMAT_OPTIONS,
+  formatExamStructureSummary,
   getEffectiveQuestionTopic,
+  getExamFormatLabel,
   getGradeLabel,
   isValidShortAnswerFormat,
   MATH_TOPIC_TAGS,
   parseAnswerKeyLocal,
   parseBulkLatexSolutions,
   parseLatexExamLocal,
+  resolveExamFormat,
 } from '../utils/examParser';
 import {
   ExamAnswerKeyGrid,
@@ -94,7 +99,8 @@ const LATEX_QUICK_SNIPPETS: Array<{ label: string; snippet: string }> = [
   { label: 'ℝ', snippet: '\\mathbb{R}' },
 ];
 
-const SAMPLE_LATEX_EXAM_TEXT = `% Mẫu đề LaTeX (chỉ cần nội dung câu hỏi; đáp án & lời giải nhập ở phần bên dưới)
+const SAMPLE_LATEX_BY_FORMAT: Record<ExamFormat, string> = {
+  thpt_2025: `% Mẫu đề chuẩn THPT 2025 (3 phần: Trắc nghiệm ABCD · Đúng/Sai · Trả lời ngắn)
 \\begin{ex}
 Cho hàm số $y = \\dfrac{2x-1}{x+1}$. Tiệm cận đứng của đồ thị hàm số là đường thẳng có phương trình:
 \\choice
@@ -115,7 +121,56 @@ Cho hình chóp $S.ABCD$ có đáy $ABCD$ là hình vuông cạnh $a$, $SA \\per
 
 \\begin{ex}
 Tính tích phân $I = \\int_0^2 (3x^2 + 2x)\\,dx$.
-\\end{ex}`;
+\\end{ex}`,
+  full_mcq: `% Mẫu đề Full Trắc nghiệm 4 lựa chọn A/B/C/D
+\\begin{ex}
+Đạo hàm của hàm số $y = e^{2x}$ là:
+\\choice
+{$2e^{2x}$}
+{$e^{2x}$}
+{$\\dfrac{1}{2}e^{2x}$}
+{$2xe^{2x-1}$}
+\\end{ex}
+
+\\begin{ex}
+Tập nghiệm của bất phương trình $\\log_2(x - 1) < 3$ là:
+\\choice
+{$(1; 9)$}
+{$(-\\infty; 9)$}
+{$(1; 7)$}
+{$(9; +\\infty)$}
+\\end{ex}`,
+  full_essay: `% Mẫu đề Full Tự luận (dùng \\begin{bt}...\\end{bt} hoặc Bài 1:, Bài 2:... kèm \\loigiai{...})
+\\begin{bt}
+Tìm giá trị lớn nhất và giá trị nhỏ nhất của hàm số $f(x) = x^3 - 3x^2 + 2$ trên đoạn $[-1; 3]$.
+\\loigiai{Ta có $f'(x) = 3x^2 - 6x = 0 \\Leftrightarrow x = 0$ hoặc $x = 2$ (đều thuộc $[-1; 3]$).
+Tính các giá trị: $f(-1) = -2$, $f(0) = 2$, $f(2) = -2$, $f(3) = 2$.
+Vậy $\\max_{[-1;3]} f(x) = 2$ và $\\min_{[-1;3]} f(x) = -2$.}
+\\end{bt}
+
+\\begin{bt}
+Tính tích phân $I = \\int_0^1 x e^x\\,dx$.
+\\loigiai{Đặt $u = x, dv = e^x dx \\Rightarrow du = dx, v = e^x$.
+Khi đó $I = \\left.x e^x\\right|_0^1 - \\int_0^1 e^x\\,dx = e - (e - 1) = 1$.}
+\\end{bt}`,
+  mixed: `% Mẫu đề Hỗn hợp (Trắc nghiệm + Tự luận)
+PHẦN I
+\\begin{ex}
+Cho cấp số cộng $(u_n)$ với $u_1 = 2$ và công sai $d = 3$. Giá trị của $u_4$ bằng:
+\\choice
+{$11$}
+{$8$}
+{$14$}
+{$5$}
+\\end{ex}
+
+PHẦN TỰ LUẬN
+\\begin{bt}
+Giải phương trình $\\log_2(x^2 - 3x + 2) = 1$.
+\\loigiai{Điều kiện: $x^2 - 3x + 2 > 0 \\Leftrightarrow x < 1$ hoặc $x > 2$.
+Phương trình tương đương $x^2 - 3x + 2 = 2 \\Leftrightarrow x(x - 3) = 0 \\Leftrightarrow x = 0$ hoặc $x = 3$ (thỏa mãn).}
+\\end{bt}`,
+};
 
 const SAMPLE_BULK_SOLUTIONS_TEXT = `Câu 1: Ta có mẫu thức $x + 1 = 0 \\Leftrightarrow x = -1$. Khi $x \\to -1^+$ thì $y \\to -\\infty$ nên tiệm cận đứng là $x = -1$.
 Câu 2:
@@ -158,6 +213,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
   const [examTitle, setExamTitle] = useState('Đề thi thử THPT Quốc Gia 2026 — Đề mới');
   const [subject, setSubject] = useState('Toán');
   const [grade, setGrade] = useState<ExamGrade>('THPTQG');
+  const [examFormat, setExamFormat] = useState<ExamFormat>('thpt_2025');
   const [sourceCode, setSourceCode] = useState('Mã đề 101');
   const [description, setDescription] = useState('');
   const [durationMinutes, setDurationMinutes] = useState(90);
@@ -167,7 +223,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
   const [questions, setQuestions] = useState<ExamQuestion[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [workbenchTab, setWorkbenchTab] = useState<StudioWorkbenchTab>('questions');
-  const [filterType, setFilterType] = useState<'all' | 'I' | 'II' | 'III' | 'issues'>('all');
+  const [filterType, setFilterType] = useState<'all' | 'I' | 'II' | 'III' | 'TL' | 'issues'>('all');
   const [previewMathIds, setPreviewMathIds] = useState<string[]>([]);
   const [expandedExplanationIds, setExpandedExplanationIds] = useState<string[]>([]);
 
@@ -240,12 +296,14 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     setExamTitle(ex.title);
     setSubject(ex.subject);
     setGrade(ex.grade);
+    setExamFormat(resolveExamFormat(ex, qs));
     setSourceCode(ex.sourceCode || '');
     setDescription(ex.description || '');
     setDurationMinutes(ex.durationMinutes || 90);
     setStatus(ex.status || 'published');
     setShowScoreToStudent(ex.showScoreToStudent !== false);
     setQuestions(qs);
+    setFilterType('all');
     setExpandedExplanationIds(qs.map((q) => q.id));
     setParseStatusMsg(
       `Đã mở đề "${ex.title}" (${qs.length} câu). Bạn có thể sửa đề, đáp án hoặc gửi lời giải LaTeX cho từng câu rồi lưu cập nhật.`,
@@ -259,7 +317,9 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     setExamTitle('Đề thi mới từ Ngân hàng câu');
     setSubject('Toán');
     setGrade('THPTQG');
+    setExamFormat(resolveExamFormat(undefined, reindexed));
     setQuestions(reindexed);
+    setFilterType('all');
     setPreviewMathIds(reindexed.map((q) => q.id));
     setExpandedExplanationIds([]);
     setParseStatusMsg(
@@ -347,14 +407,22 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     const startOrder = shouldAppend ? questions.length : 0;
     const built: ExamQuestion[] = rawList.map((pq, i) => {
       const qType: QuestionType =
-        pq.type === 'true_false' || pq.part === 'II'
-          ? 'true_false'
-          : pq.type === 'short_answer' || pq.part === 'III'
-            ? 'short_answer'
-            : 'mcq';
+        pq.type === 'essay' || pq.part === 'TL'
+          ? 'essay'
+          : pq.type === 'true_false' || pq.part === 'II'
+            ? 'true_false'
+            : pq.type === 'short_answer' || pq.part === 'III'
+              ? 'short_answer'
+              : 'mcq';
 
       const qPart: ExamPart =
-        qType === 'true_false' ? 'II' : qType === 'short_answer' ? 'III' : 'I';
+        qType === 'essay'
+          ? 'TL'
+          : qType === 'true_false'
+            ? 'II'
+            : qType === 'short_answer'
+              ? 'III'
+              : 'I';
 
       const options =
         qType === 'mcq'
@@ -396,7 +464,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
         shortAnswer: qType === 'short_answer' ? (pq.shortAnswer || '').slice(0, 4) : '',
         explanation,
         topic: resolvedTopic,
-        points: qPart === 'II' ? 1.0 : qPart === 'III' ? 0.5 : 0.25,
+        points: qPart === 'II' || qPart === 'TL' ? 1.0 : qPart === 'III' ? 0.5 : 0.25,
         qualityWarning: pq.qualityWarning,
       };
     });
@@ -427,17 +495,17 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
       return;
     }
     setErrorMsg(null);
-    const parsed = parseLatexExamLocal(rawLatex, subject, grade);
+    const parsed = parseLatexExamLocal(rawLatex, subject, grade, examFormat);
     if (parsed.questions.length === 0) {
       setErrorMsg(
-        'Không tìm thấy câu hỏi dạng \\begin{ex}...\\end{ex} hoặc cấu trúc LaTeX hợp lệ. Bấm "Nạp mẫu LaTeX (.tex)" để xem cú pháp chuẩn.',
+        'Không tìm thấy câu hỏi dạng \\begin{ex}...\\end{ex}, \\begin{bt}...\\end{bt} hoặc Câu 1:, Bài 1:. Bấm "Nạp mẫu LaTeX (.tex)" để xem cú pháp chuẩn.',
       );
       return;
     }
     const shouldAppend = appendOnParse && questions.length > 0;
     normalizeParsedIntoQuestions(parsed, shouldAppend);
     setParseStatusMsg(
-      `${shouldAppend ? 'Đã nối thêm' : 'Đã tạo'} ${parsed.questions.length} câu hỏi từ mã LaTeX. Hãy chọn đáp án, chèn ảnh minh họa (nếu có) và nhập lời giải LaTeX ở bên dưới.`,
+      `${shouldAppend ? 'Đã nối thêm' : 'Đã tạo'} ${parsed.questions.length} câu hỏi theo form ${getExamFormatLabel(examFormat)}. Hãy chỉnh đáp án, thang điểm và lời giải ở bên dưới.`,
     );
   };
 
@@ -515,7 +583,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
       if (q.statements.length !== 4 || (!q.imageUrl && q.statements.some((s) => !s.text.trim()))) {
         issues.push('Đúng/Sai phải đủ 4 mệnh đề a, b, c, d');
       }
-    } else {
+    } else if (q.type === 'short_answer') {
       if (!q.shortAnswer?.trim()) issues.push('Thiếu đáp án trả lời ngắn');
       else if (!isValidShortAnswerFormat(q.shortAnswer)) {
         issues.push('Đáp án ngắn tối đa 4 ký tự số/dấu');
@@ -586,8 +654,86 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     setSelectedIds([]);
   };
 
+  const totalExamPoints = useMemo(
+    () =>
+      Number(
+        questions.reduce((sum, q) => sum + (Number(q.points) > 0 ? Number(q.points) : 0), 0).toFixed(2),
+      ),
+    [questions],
+  );
+
+  const handleDistributeTenPoints = () => {
+    if (questions.length === 0) return;
+    const count = questions.length;
+    const base = Math.floor((10 / count) * 100) / 100;
+    const remainder = Number((10 - base * (count - 1)).toFixed(2));
+    setQuestions((prev) =>
+      prev.map((q, idx) => ({
+        ...q,
+        points: idx === count - 1 ? remainder : base,
+      })),
+    );
+    setParseStatusMsg(
+      `Đã chia đều tổng thang 10 điểm cho ${count} câu (${base} điểm/câu).`,
+    );
+  };
+
+  const handleConvertAllToType = (targetType: 'mcq' | 'essay') => {
+    if (questions.length === 0) return;
+    setQuestions((prev) =>
+      prev.map((q) => {
+        if (targetType === 'essay') {
+          return {
+            ...q,
+            part: 'TL',
+            type: 'essay',
+            options: [],
+            correctOption: '',
+            statements: [],
+            shortAnswer: '',
+            points: q.points > 0 ? q.points : 1.0,
+          };
+        }
+        return {
+          ...q,
+          part: 'I',
+          type: 'mcq',
+          options:
+            q.options.length === 4
+              ? q.options
+              : [
+                  { key: 'A', text: '' },
+                  { key: 'B', text: '' },
+                  { key: 'C', text: '' },
+                  { key: 'D', text: '' },
+                ],
+          correctOption: q.correctOption || 'A',
+          statements: [],
+          shortAnswer: '',
+          points: q.points > 0 ? q.points : 0.25,
+        };
+      }),
+    );
+    setFilterType('all');
+    if (targetType === 'essay') {
+      setExpandedExplanationIds(questions.map((q) => q.id));
+    }
+    setParseStatusMsg(
+      targetType === 'essay'
+        ? `Đã chuyển toàn bộ ${questions.length} câu sang dạng Tự luận.`
+        : `Đã chuyển toàn bộ ${questions.length} câu sang Trắc nghiệm ABCD.`,
+    );
+  };
+
   const addBlankQuestion = (type: QuestionType) => {
-    const part: ExamPart = type === 'true_false' ? 'II' : type === 'short_answer' ? 'III' : 'I';
+    const part: ExamPart =
+      type === 'essay'
+        ? 'TL'
+        : type === 'true_false'
+          ? 'II'
+          : type === 'short_answer'
+            ? 'III'
+            : 'I';
     const newQ: ExamQuestion = {
       id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       order: questions.length + 1,
@@ -615,7 +761,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
           : [],
       shortAnswer: '',
       explanation: '',
-      points: part === 'II' ? 1.0 : part === 'III' ? 0.5 : 0.25,
+      points: part === 'II' || part === 'TL' ? 1.0 : part === 'III' ? 0.5 : 0.25,
     };
     setQuestions((prev) => [...prev, newQ]);
     setExpandedExplanationIds((prev) => [...prev, newQ.id]);
@@ -624,12 +770,18 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
   const changeQuestionType = (qId: string, newType: QuestionType) => {
     updateQuestion(qId, (q) => {
       const part: ExamPart =
-        newType === 'true_false' ? 'II' : newType === 'short_answer' ? 'III' : 'I';
+        newType === 'essay'
+          ? 'TL'
+          : newType === 'true_false'
+            ? 'II'
+            : newType === 'short_answer'
+              ? 'III'
+              : 'I';
       return {
         ...q,
         type: newType,
         part,
-        points: part === 'II' ? 1.0 : part === 'III' ? 0.5 : 0.25,
+        points: part === 'II' || part === 'TL' ? 1.0 : part === 'III' ? 0.5 : 0.25,
         options:
           newType === 'mcq'
             ? q.options.length === 4
@@ -656,6 +808,9 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
         shortAnswer: newType === 'short_answer' ? q.shortAnswer || '' : '',
       };
     });
+    if (newType === 'essay') {
+      setExpandedExplanationIds((prev) => (prev.includes(qId) ? prev : [...prev, qId]));
+    }
   };
 
   const handleSaveExam = async (saveAsPersonal: boolean) => {
@@ -676,14 +831,19 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
         topic: q.topic?.trim() || getEffectiveQuestionTopic(q, subject),
       }));
       const counts = buildExamSummaryCounts(normalizedQs);
+      const effectiveFormat = examFormat;
       const examMetaPayload = {
         title: examTitle.trim(),
         subject,
         grade,
         sourceCode,
+        examFormat: effectiveFormat,
         description:
           description.trim() ||
-          `Đề ${subject} gồm ${counts.totalQuestions} câu chuẩn cấu trúc 3 phần.`,
+          `Đề ${subject} (${getExamFormatLabel(effectiveFormat)}) · ${formatExamStructureSummary({
+            examFormat: effectiveFormat,
+            ...counts,
+          })}.`,
         durationMinutes: Number(durationMinutes) || 90,
         status: saveAsPersonal ? ('published' as ExamStatus) : status,
         pdfUrl: editingExam?.exam.pdfUrl || '',
@@ -738,6 +898,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
       subject,
       grade,
       sourceCode,
+      examFormat,
       durationMinutes: Number(durationMinutes) || 90,
       status: 'draft',
       showScoreToStudent,
@@ -759,6 +920,11 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     if (q.type === 'mcq') return q.correctOption ? `Đáp án ${q.correctOption}` : 'Chưa chọn';
     if (q.type === 'true_false') {
       return q.statements.map((s) => `${s.id}:${s.isTrue ? 'Đ' : 'S'}`).join(' · ');
+    }
+    if (q.type === 'essay') {
+      return q.explanation?.trim() || q.explanationImageUrl
+        ? `Tự luận (${q.points}đ) · Đã có HD`
+        : `Tự luận (${q.points}đ)`;
     }
     return q.shortAnswer?.trim() ? q.shortAnswer : 'Chưa nhập';
   };
@@ -819,11 +985,11 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
             </label>
             <button
               type="button"
-              onClick={() => setRawLatex(SAMPLE_LATEX_EXAM_TEXT)}
+              onClick={() => setRawLatex(SAMPLE_LATEX_BY_FORMAT[examFormat])}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-800 hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0"
             >
               <Code2 className="w-3.5 h-3.5" />
-              Nạp mẫu LaTeX (.tex)
+              Nạp mẫu LaTeX ({getExamFormatLabel(examFormat)})
             </button>
             {questions.length > 0 && (
               <>
@@ -909,6 +1075,52 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
             </div>
           </div>
 
+          {/* Exam Structure / Format Selector */}
+          <div className="space-y-2 pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-xs font-semibold text-slate-700">
+                Chọn cấu trúc / Form đề thi
+              </label>
+              <span className="text-xs text-slate-500">
+                Áp dụng khi tách câu từ LaTeX, chấm điểm và xuất PDF
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {EXAM_FORMAT_OPTIONS.map((opt) => {
+                const active = examFormat === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setExamFormat(opt.id);
+                      setFilterType('all');
+                    }}
+                    className={`text-left p-3 rounded-xl border transition-colors ${
+                      active
+                        ? 'border-blue-600 bg-blue-50/70'
+                        : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/60'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`text-xs sm:text-sm font-display font-bold ${
+                          active ? 'text-blue-900' : 'text-slate-900'
+                        }`}
+                      >
+                        {opt.label}
+                      </span>
+                      {active && <CheckCircle2 className="w-4 h-4 text-blue-700 shrink-0" />}
+                    </div>
+                    <p className="text-[11px] text-slate-600 leading-snug mt-1">
+                      {opt.description}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <label className="inline-flex items-center gap-2.5 cursor-pointer select-none text-xs text-slate-700 pt-1">
             <input
               type="checkbox"
@@ -926,7 +1138,13 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
         <div className="pt-5 border-t border-slate-100 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="text-xs font-semibold text-slate-700">
-              Mã nguồn đề thi LaTeX (\begin&#123;ex&#125; ... \choice / \choiceTF ... \end&#123;ex&#125;)
+              {examFormat === 'full_essay'
+                ? 'Mã nguồn đề tự luận LaTeX (\\begin{bt}...\\end{bt}, Bài 1:..., kèm \\loigiai{...})'
+                : examFormat === 'full_mcq'
+                  ? 'Mã nguồn đề Full Trắc nghiệm LaTeX (\\begin{ex}...\\choice...\\end{ex})'
+                  : examFormat === 'mixed'
+                    ? 'Mã nguồn đề Hỗn hợp LaTeX (PHẦN I trắc nghiệm · PHẦN TỰ LUẬN \\begin{bt}...\\end{bt})'
+                    : 'Mã nguồn đề thi LaTeX (\\begin{ex} ... \\choice / \\choiceTF ... \\end{ex})'}
             </label>
             <span className="text-xs text-slate-500">
               Chỉ cần dán đề bài &amp; lựa chọn; đáp án, ảnh minh họa và lời giải LaTeX chỉnh ở bên dưới
@@ -937,7 +1155,11 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
             value={rawLatex}
             onChange={(e) => setRawLatex(e.target.value)}
             rows={8}
-            placeholder="Dán mã nguồn LaTeX của đề thi vào đây (\begin{ex} ... \choice ... \end{ex})..."
+            placeholder={
+              examFormat === 'full_essay'
+                ? 'Dán đề tự luận (\\begin{bt}...\\end{bt} hoặc Bài 1: ... Bài 2: ...) vào đây...'
+                : 'Dán mã nguồn LaTeX của đề thi vào đây (\\begin{ex} ... \\choice ... \\end{ex})...'
+            }
             className="w-full rounded-xl border border-slate-300 bg-slate-50/50 focus:bg-white p-4 font-mono-code text-xs sm:text-sm text-slate-800 leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-600 transition-colors"
           />
 
@@ -1110,6 +1332,14 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
               <Plus className="w-3.5 h-3.5" />
               Trả lời ngắn
             </button>
+            <button
+              type="button"
+              onClick={() => addBlankQuestion('essay')}
+              className="inline-flex items-center gap-1 px-3 py-2 rounded-lg border border-blue-200 bg-blue-50/70 text-xs font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Tự luận
+            </button>
           </div>
         </div>
 
@@ -1231,39 +1461,103 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
         {/* Filter Bar + Quick Jump Strip */}
         {questions.length > 0 && (
           <div className="space-y-3">
+            {/* Score Summary & Format Conversion Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs">
+              <div className="flex flex-wrap items-center gap-2 text-slate-700 tabular-nums">
+                <span className="font-semibold text-slate-900">
+                  {getExamFormatLabel(examFormat)}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  Tổng điểm hiện tại:{' '}
+                  <strong className="font-mono-code text-blue-700">{totalExamPoints}đ</strong>
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {examFormat !== 'thpt_2025' && (
+                  <button
+                    type="button"
+                    onClick={handleDistributeTenPoints}
+                    className="px-2.5 py-1 rounded-md border border-blue-200 bg-white text-xs font-semibold text-blue-800 hover:bg-blue-50 whitespace-nowrap shrink-0"
+                  >
+                    Chia đều thang 10đ
+                  </button>
+                )}
+                {examFormat === 'full_essay' &&
+                  questions.some((q) => q.type !== 'essay') && (
+                    <button
+                      type="button"
+                      onClick={() => handleConvertAllToType('essay')}
+                      className="px-2.5 py-1 rounded-md border border-amber-300 bg-amber-50 text-xs font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap shrink-0"
+                    >
+                      Chuyển toàn bộ sang Tự luận
+                    </button>
+                  )}
+                {examFormat === 'full_mcq' &&
+                  questions.some((q) => q.type !== 'mcq') && (
+                    <button
+                      type="button"
+                      onClick={() => handleConvertAllToType('mcq')}
+                      className="px-2.5 py-1 rounded-md border border-amber-300 bg-amber-50 text-xs font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap shrink-0"
+                    >
+                      Chuyển toàn bộ sang Trắc nghiệm ABCD
+                    </button>
+                  )}
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto max-w-full">
                 {(
                   [
-                    { id: 'all', label: `Tất cả (${questions.length})` },
+                    { id: 'all', label: `Tất cả (${questions.length})`, show: true },
                     {
                       id: 'I',
                       label: `Phần I ABCD (${questions.filter((q) => q.part === 'I').length})`,
+                      show:
+                        examFormat === 'thpt_2025' ||
+                        questions.some((q) => q.part === 'I'),
                     },
                     {
                       id: 'II',
                       label: `Phần II Đ/S (${questions.filter((q) => q.part === 'II').length})`,
+                      show:
+                        examFormat === 'thpt_2025' ||
+                        questions.some((q) => q.part === 'II'),
                     },
                     {
                       id: 'III',
                       label: `Phần III Ngắn (${questions.filter((q) => q.part === 'III').length})`,
+                      show:
+                        examFormat === 'thpt_2025' ||
+                        questions.some((q) => q.part === 'III'),
                     },
-                    { id: 'issues', label: `Cần rà soát (${issueCount})` },
+                    {
+                      id: 'TL',
+                      label: `Tự luận (${questions.filter((q) => q.part === 'TL' || q.type === 'essay').length})`,
+                      show:
+                        examFormat === 'full_essay' ||
+                        examFormat === 'mixed' ||
+                        questions.some((q) => q.part === 'TL' || q.type === 'essay'),
+                    },
+                    { id: 'issues', label: `Cần rà soát (${issueCount})`, show: true },
                   ] as const
-                ).map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setFilterType(tab.id)}
-                    className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                      filterType === tab.id
-                        ? 'bg-white text-slate-900 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
+                )
+                  .filter((tab) => tab.show)
+                  .map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setFilterType(tab.id)}
+                      className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                        filterType === tab.id
+                          ? 'bg-white text-slate-900 shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -1395,10 +1689,12 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                       <span aria-hidden="true">·</span>
                       <span>
                         {q.type === 'mcq'
-                          ? 'Phần I ABCD'
+                          ? 'Trắc nghiệm ABCD'
                           : q.type === 'true_false'
-                            ? 'Phần II Đúng/Sai'
-                            : 'Phần III Trả lời ngắn'}
+                            ? 'Đúng / Sai'
+                            : q.type === 'essay'
+                              ? 'Tự luận'
+                              : 'Trả lời ngắn'}
                       </span>
                     </div>
                     <span className="text-xs font-semibold text-emerald-700">
@@ -1576,7 +1872,28 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                         <option value="mcq">Phần I · Trắc nghiệm ABCD</option>
                         <option value="true_false">Phần II · Đúng / Sai (4 ý)</option>
                         <option value="short_answer">Phần III · Trả lời ngắn</option>
+                        <option value="essay">Phần Tự luận (TL)</option>
                       </select>
+
+                      {(q.type === 'essay' || examFormat !== 'thpt_2025') && (
+                        <label className="inline-flex items-center gap-1 text-xs text-slate-600">
+                          <span>Điểm:</span>
+                          <input
+                            type="number"
+                            min={0.1}
+                            max={10}
+                            step={0.25}
+                            value={q.points}
+                            onChange={(e) =>
+                              updateQuestion(q.id, (cur) => ({
+                                ...cur,
+                                points: Math.max(0.1, Math.min(10, Number(e.target.value) || 0.25)),
+                              }))
+                            }
+                            className="w-16 px-2 py-1 rounded-md border border-slate-200 bg-white font-mono-code text-xs font-semibold text-slate-900 tabular-nums"
+                          />
+                        </label>
+                      )}
 
                       <select
                         value={getEffectiveQuestionTopic(q, subject)}
@@ -1868,6 +2185,14 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                     </div>
                   )}
 
+                  {q.type === 'essay' && (
+                    <div className="rounded-lg border border-blue-100 bg-blue-50/50 px-3.5 py-2.5 text-xs text-blue-900 flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        Câu hỏi Tự luận ({q.points} điểm) — Học sinh sẽ nhập bài giải tự luận trực tiếp khi thi và đối chiếu với Hướng dẫn chấm bên dưới.
+                      </span>
+                    </div>
+                  )}
+
                   {/* Per-Question LaTeX Solution & Image Section */}
                   {showExplanation && (
                     <div className="pt-4 border-t border-slate-100 space-y-2.5">
@@ -2075,15 +2400,14 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                         <span aria-hidden="true">·</span>
                         <span>{getGradeLabel(ex.grade)}</span>
                         <span aria-hidden="true">·</span>
+                        <span>{getExamFormatLabel(resolveExamFormat(ex))}</span>
+                        <span aria-hidden="true">·</span>
                         <span className="inline-flex items-center gap-1">
                           <Clock className="w-3 h-3" />
                           {ex.durationMinutes} phút
                         </span>
                         <span aria-hidden="true">·</span>
-                        <span>
-                          {ex.totalQuestions} câu (I:{ex.part1Count} · II:{ex.part2Count} · III:
-                          {ex.part3Count})
-                        </span>
+                        <span>{formatExamStructureSummary(ex)}</span>
                         {ex.isPersonal && (
                           <>
                             <span aria-hidden="true">·</span>
@@ -2170,6 +2494,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
           examTitle={examTitle.trim() || 'Đề thi thử THPT Quốc Gia'}
           subject={subject}
           grade={grade}
+          examFormat={examFormat}
           sourceCode={sourceCode}
           durationMinutes={Number(durationMinutes) || 90}
           questions={reindexQuestions(questions)}

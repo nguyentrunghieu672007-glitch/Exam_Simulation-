@@ -104,6 +104,10 @@
           "type": "string",
           "maxLength": 600
         },
+        "examFormat": {
+          "type": "string",
+          "enum": ["thpt_2025", "full_mcq", "full_essay", "mixed"]
+        },
         "durationMinutes": {
           "type": "number"
         },
@@ -132,6 +136,9 @@
           "type": "number"
         },
         "part3Count": {
+          "type": "number"
+        },
+        "essayCount": {
           "type": "number"
         },
         "authorId": {
@@ -173,11 +180,11 @@
         },
         "part": {
           "type": "string",
-          "enum": ["I", "II", "III"]
+          "enum": ["I", "II", "III", "TL"]
         },
         "type": {
           "type": "string",
-          "enum": ["mcq", "true_false", "short_answer"]
+          "enum": ["mcq", "true_false", "short_answer", "essay"]
         },
         "stem": {
           "type": "string",
@@ -344,7 +351,7 @@
         },
         "type": {
           "type": "string",
-          "enum": ["mcq", "true_false", "short_answer"]
+          "enum": ["mcq", "true_false", "short_answer", "essay"]
         },
         "stem": {
           "type": "string",
@@ -610,11 +617,11 @@
       "properties": {
         "part": {
           "type": "string",
-          "enum": ["I", "II", "III"]
+          "enum": ["I", "II", "III", "TL"]
         },
         "type": {
           "type": "string",
-          "enum": ["mcq", "true_false", "short_answer"]
+          "enum": ["mcq", "true_false", "short_answer", "essay"]
         },
         "stem": {
           "type": "string",

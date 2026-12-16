@@ -7,6 +7,9 @@ import { MathText } from './MathText';
 export function hasQuestionAnswerKey(q: ExamQuestion): boolean {
   if (q.type === 'mcq') return Boolean(q.correctOption);
   if (q.type === 'true_false') return q.statements.length === 4;
+  if (q.type === 'essay' || q.part === 'TL') {
+    return Boolean(q.explanation?.trim() || q.explanationImageUrl);
+  }
   return Boolean(q.shortAnswer?.trim());
 }
 
@@ -18,6 +21,9 @@ export function formatCompactAnswerKey(q: ExamQuestion, dense = false): string {
     if (q.statements.length === 0) return '—';
     return q.statements.map((s) => (s.isTrue ? 'Đ' : 'S')).join(dense ? '' : '-');
   }
+  if (q.type === 'essay' || q.part === 'TL') {
+    return dense ? 'TL' : 'Tự luận';
+  }
   return q.shortAnswer?.trim() || '—';
 }
 
@@ -25,6 +31,7 @@ export function buildClipboardAnswerText(examTitle: string, questions: ExamQuest
   const part1 = questions.filter((q) => q.part === 'I');
   const part2 = questions.filter((q) => q.part === 'II');
   const part3 = questions.filter((q) => q.part === 'III');
+  const essayPart = questions.filter((q) => q.part === 'TL' || q.type === 'essay');
 
   const lines: string[] = [`BẢNG ĐÁP ÁN: ${examTitle}`];
   if (part1.length > 0) {
@@ -38,6 +45,19 @@ export function buildClipboardAnswerText(examTitle: string, questions: ExamQuest
   if (part3.length > 0) {
     lines.push('PHẦN III (Trả lời ngắn):');
     lines.push(part3.map((q) => `${q.order}. ${formatCompactAnswerKey(q)}`).join(' | '));
+  }
+  if (essayPart.length > 0) {
+    lines.push('PHẦN TỰ LUẬN:');
+    lines.push(
+      essayPart
+        .map(
+          (q) =>
+            `Câu ${q.order}. Tự luận (${q.points}đ)${
+              q.explanation?.trim() ? ' — Có hướng dẫn giải' : ''
+            }`,
+        )
+        .join('\n'),
+    );
   }
   return lines.join('\n');
 }
@@ -58,6 +78,10 @@ export const ExamAnswerKeyGrid: React.FC<ExamAnswerKeyGridProps> = ({
   const part1 = useMemo(() => questions.filter((q) => q.part === 'I'), [questions]);
   const part2 = useMemo(() => questions.filter((q) => q.part === 'II'), [questions]);
   const part3 = useMemo(() => questions.filter((q) => q.part === 'III'), [questions]);
+  const essayPart = useMemo(
+    () => questions.filter((q) => q.part === 'TL' || q.type === 'essay'),
+    [questions],
+  );
 
   const renderGroup = (
     title: string,
@@ -152,6 +176,13 @@ export const ExamAnswerKeyGrid: React.FC<ExamAnswerKeyGridProps> = ({
       {renderGroup(
         `Phần III · Trả lời ngắn (${part3.length} câu)`,
         part3,
+        compact
+          ? 'grid-cols-3 sm:grid-cols-6 md:grid-cols-8'
+          : 'grid-cols-3 sm:grid-cols-5 md:grid-cols-6',
+      )}
+      {renderGroup(
+        `Phần Tự luận (${essayPart.length} câu)`,
+        essayPart,
         compact
           ? 'grid-cols-3 sm:grid-cols-6 md:grid-cols-8'
           : 'grid-cols-3 sm:grid-cols-5 md:grid-cols-6',
@@ -257,7 +288,9 @@ export const ExamAnswerKeyModal: React.FC<ExamAnswerKeyModalProps> = ({
                       ? 'Trắc nghiệm ABCD'
                       : selectedQuestion.type === 'true_false'
                         ? 'Đúng / Sai 4 ý'
-                        : 'Trả lời ngắn'}
+                        : selectedQuestion.type === 'essay' || selectedQuestion.part === 'TL'
+                          ? `Tự luận (${selectedQuestion.points} đ)`
+                          : 'Trả lời ngắn'}
                   </span>
                 </div>
                 <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">

@@ -1,6 +1,7 @@
 export type ExamGrade = '10' | '11' | '12' | 'THPTQG';
-export type ExamPart = 'I' | 'II' | 'III';
-export type QuestionType = 'mcq' | 'true_false' | 'short_answer';
+export type ExamFormat = 'thpt_2025' | 'full_mcq' | 'full_essay' | 'mixed';
+export type ExamPart = 'I' | 'II' | 'III' | 'TL';
+export type QuestionType = 'mcq' | 'true_false' | 'short_answer' | 'essay';
 export type ExamStatus = 'draft' | 'published';
 
 export interface McqOption {
@@ -50,12 +51,14 @@ export interface Exam {
   grade: ExamGrade;
   sourceCode?: string;
   description?: string;
+  examFormat?: ExamFormat;
   durationMinutes: number;
   status: ExamStatus;
   totalQuestions: number;
   part1Count: number;
   part2Count: number;
   part3Count: number;
+  essayCount?: number;
   authorId: string;
   isSample?: boolean;
   isPersonal?: boolean;
@@ -73,6 +76,7 @@ export interface StudentQuestionAnswer {
   mcqChoice?: 'A' | 'B' | 'C' | 'D';
   tfChoices?: Partial<Record<'a' | 'b' | 'c' | 'd', boolean>>;
   shortInput?: string;
+  essayText?: string;
 }
 
 export type StudentAnswersMap = Record<string, StudentQuestionAnswer>;
@@ -95,6 +99,9 @@ export interface ExamGradingResult {
   part1Score: number;
   part2Score: number;
   part3Score: number;
+  essayCount?: number;
+  essayMaxScore?: number;
+  objectiveMaxScore?: number;
   correctCount: number;
   totalCount: number;
   perQuestion: Record<string, QuestionGradeResult>;
