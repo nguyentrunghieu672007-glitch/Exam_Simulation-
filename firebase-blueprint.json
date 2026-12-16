@@ -210,14 +210,6 @@
           "type": "string",
           "maxLength": 350000
         },
-        "explanationImageUrl": {
-          "type": "string",
-          "maxLength": 350000
-        },
-        "explanationImageUrl": {
-          "type": "string",
-          "maxLength": 350000
-        },
         "points": {
           "type": "number"
         },
@@ -379,6 +371,10 @@
         "explanation": {
           "type": "string",
           "maxLength": 4000
+        },
+        "explanationImageUrl": {
+          "type": "string",
+          "maxLength": 350000
         },
         "topic": {
           "type": "string",
@@ -646,6 +642,10 @@
         "explanation": {
           "type": "string",
           "maxLength": 4000
+        },
+        "explanationImageUrl": {
+          "type": "string",
+          "maxLength": 350000
         },
         "topic": {
           "type": "string",

@@ -636,7 +636,9 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
   const validateDrafts = (items: DraftBankQuestion[]): string | null => {
     for (let i = 0; i < items.length; i++) {
       const d = items[i];
-      if (!d.stem.trim()) return `Câu #${i + 1} đang thiếu nội dung đề bài.`;
+      if (!d.stem.trim() && !d.imageUrl) {
+        return `Câu #${i + 1} đang thiếu đề bài hoặc ảnh câu hỏi.`;
+      }
       if (d.type === 'mcq' && !d.correctOption) {
         return `Câu #${i + 1} chưa chọn đáp án đúng (A/B/C/D).`;
       }
@@ -668,7 +670,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
       const payload = itemsToSave.map((d) => ({
         part: d.part,
         type: d.type,
-        stem: d.stem.trim(),
+        stem: d.stem.trim() || (d.imageUrl ? 'Xem nội dung câu hỏi trong hình đính kèm.' : ''),
         imageUrl: d.imageUrl || undefined,
         options: d.type === 'mcq' ? d.options : [],
         correctOption: d.type === 'mcq' ? d.correctOption : '',

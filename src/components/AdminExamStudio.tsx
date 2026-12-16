@@ -505,12 +505,14 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
 
   const getQuestionIssues = (q: ExamQuestion): string[] => {
     const issues: string[] = [];
-    if (!q.stem.trim()) issues.push('Thiếu đề bài');
+    if (!q.stem.trim() && !q.imageUrl) issues.push('Thiếu đề bài hoặc ảnh câu hỏi');
     if (q.type === 'mcq') {
-      if (q.options.some((o) => !o.text.trim())) issues.push('Thiếu nội dung đáp án A/B/C/D');
+      if (!q.imageUrl && q.options.some((o) => !o.text.trim())) {
+        issues.push('Thiếu nội dung đáp án A/B/C/D');
+      }
       if (!q.correctOption) issues.push('Chưa chọn đáp án đúng');
     } else if (q.type === 'true_false') {
-      if (q.statements.length !== 4 || q.statements.some((s) => !s.text.trim())) {
+      if (q.statements.length !== 4 || (!q.imageUrl && q.statements.some((s) => !s.text.trim()))) {
         issues.push('Đúng/Sai phải đủ 4 mệnh đề a, b, c, d');
       }
     } else {
@@ -542,7 +544,9 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
   const handleAutoFilterBroken = () => {
     const removed: string[] = [];
     const kept = questions.filter((q) => {
-      const broken = !q.stem.trim() || (q.type === 'mcq' && q.options.every((o) => !o.text.trim()));
+      const broken =
+        (!q.stem.trim() && !q.imageUrl) ||
+        (q.type === 'mcq' && !q.imageUrl && q.options.every((o) => !o.text.trim()));
       if (broken) {
         removed.push(`Tự lọc bỏ câu ${q.order}: thiếu nội dung hợp lệ`);
         return false;
