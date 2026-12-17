@@ -433,6 +433,9 @@ function MainApp() {
       );
       showToast('Đã chuyển sang chế độ Học sinh. Bạn có thể tự do quay lại chế độ Admin bất kỳ lúc nào.');
     } else {
+      setActiveTab((prev) =>
+        prev === 'revision' || prev === 'history' ? 'library' : prev,
+      );
       showToast('Đã quay lại chế độ Admin.');
     }
   };
@@ -441,8 +444,12 @@ function MainApp() {
     { id: 'library', label: 'Kho đề thi' },
     { id: 'questions', label: 'Ngân hàng câu' },
     { id: 'classes', label: 'Lớp học' },
-    { id: 'revision', label: 'Ôn tập sai' },
-    { id: 'history', label: 'Lịch sử thi' },
+    ...(!adminFlag
+      ? ([
+          { id: 'revision', label: 'Ôn tập sai' },
+          { id: 'history', label: 'Lịch sử thi' },
+        ] as const)
+      : []),
     ...(adminFlag
       ? ([
           { id: 'mistakes', label: 'Câu sai học sinh' },
@@ -911,7 +918,7 @@ function MainApp() {
           />
         )}
 
-        {activeTab === 'revision' && (
+        {activeTab === 'revision' && !adminFlag && (
           <RevisionBankView
             items={wrongQuestions}
             onToggleMastered={async (item) => {
@@ -936,7 +943,7 @@ function MainApp() {
           />
         )}
 
-        {activeTab === 'history' && <HistoryView attempts={attempts} />}
+        {activeTab === 'history' && !adminFlag && <HistoryView attempts={attempts} />}
 
         {activeTab === 'mistakes' && adminFlag && user && (
           <AdminMistakesView
