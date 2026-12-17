@@ -44,6 +44,14 @@ export interface ExamQuestion {
   qualityWarning?: string;
 }
 
+export interface TeacherAnswerAsset {
+  fileUrl: string;
+  fileName: string;
+  mimeType: string;
+  updatedAt?: unknown;
+  updatedBy?: string;
+}
+
 export interface Exam {
   id: string;
   title: string;

@@ -8,12 +8,15 @@ import {
   ChevronUp,
   Clock,
   Code2,
+  Download,
   Eye,
   FileText,
   Filter,
   KeyRound,
   Layers,
+  Link2,
   ListChecks,
+  Lock,
   Pencil,
   Play,
   Plus,
@@ -26,10 +29,14 @@ import {
 import type { User } from 'firebase/auth';
 import { isUserAdmin } from '../firebase';
 import {
+  deleteTeacherAnswerAsset,
   fetchExamQuestions,
+  fetchTeacherAnswerAsset,
   markBankQuestionsUsedInExam,
   saveExamWithQuestions,
+  saveTeacherAnswerAsset,
   syncAndRegradeExamAssignmentsAndSubmissions,
+  uploadTeacherAnswerFile,
   type RegradeResultSummary,
 } from '../services/firestoreService';
 import type {
@@ -41,6 +48,7 @@ import type {
   ExamStatus,
   ParsedExamResponse,
   QuestionType,
+  TeacherAnswerAsset,
 } from '../types/exam';
 import {
   applyAnswerKeyToQuestions,
@@ -51,6 +59,7 @@ import {
   getEffectiveQuestionTopic,
   getExamFormatLabel,
   getGradeLabel,
+  getSafeAnswerFileHref,
   isValidShortAnswerFormat,
   MATH_TOPIC_TAGS,
   parseAnswerKeyLocal,
@@ -58,6 +67,7 @@ import {
   parseLatexExamLocal,
   resolveExamFormat,
 } from '../utils/examParser';
+import { AdminExamDetailModal } from './AdminExamDetailModal';
 import {
   ExamAnswerKeyGrid,
   formatCompactAnswerKey,
@@ -249,13 +259,26 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
   const [bulkSolutionsText, setBulkSolutionsText] = useState('');
   const [bulkSolutionsStatus, setBulkSolutionsStatus] = useState<string | null>(null);
 
-  // Saved exams per-exam inline answer key boxes
+  // Admin-only Teacher Answer File (PDF / Word)
+  const [teacherAnswerAsset, setTeacherAnswerAsset] = useState<TeacherAnswerAsset | null>(null);
+  const [teacherAnswerRemoved, setTeacherAnswerRemoved] = useState(false);
+  const [teacherAnswerUrlInput, setTeacherAnswerUrlInput] = useState('');
+  const [teacherAnswerNameInput, setTeacherAnswerNameInput] = useState('');
+  const [uploadingTeacherFile, setUploadingTeacherFile] = useState(false);
+  const [loadingTeacherFile, setLoadingTeacherFile] = useState(false);
+
+  // Saved exams per-exam inline answer key boxes & full Admin detail modal
   const [expandedAnswerExamIds, setExpandedAnswerExamIds] = useState<string[]>([]);
   const [cachedExamQuestions, setCachedExamQuestions] = useState<
     Record<string, ExamQuestion[]>
   >({});
   const [loadingAnswerExamId, setLoadingAnswerExamId] = useState<string | null>(null);
   const [answerLoadError, setAnswerLoadError] = useState<Record<string, string>>({});
+  const [detailModalExam, setDetailModalExam] = useState<{
+    exam: Exam;
+    questions: ExamQuestion[];
+  } | null>(null);
+  const [loadingDetailExamId, setLoadingDetailExamId] = useState<string | null>(null);
 
   useEffect(() => {
     setCachedExamQuestions({});
@@ -290,6 +313,27 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     }
   };
 
+  const handleOpenManagedExamDetail = async (exam: Exam) => {
+    if (!adminFlag) return;
+    if (cachedExamQuestions[exam.id]) {
+      setDetailModalExam({ exam, questions: cachedExamQuestions[exam.id] });
+      return;
+    }
+    setLoadingDetailExamId(exam.id);
+    setErrorMsg(null);
+    try {
+      const qs = await fetchExamQuestions(exam, user?.uid);
+      setCachedExamQuestions((prev) => ({ ...prev, [exam.id]: qs }));
+      setDetailModalExam({ exam, questions: qs });
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Không thể mở chi tiết đề thi này.',
+      );
+    } finally {
+      setLoadingDetailExamId((cur) => (cur === exam.id ? null : cur));
+    }
+  };
+
   useEffect(() => {
     if (!editingExam) return;
     const { exam: ex, questions: qs } = editingExam;
@@ -305,11 +349,33 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     setQuestions(qs);
     setFilterType('all');
     setExpandedExplanationIds(qs.map((q) => q.id));
+    setTeacherAnswerRemoved(false);
+    setTeacherAnswerUrlInput('');
+    setTeacherAnswerNameInput('');
     setParseStatusMsg(
       `Đã mở đề "${ex.title}" (${qs.length} câu). Bạn có thể sửa đề, đáp án hoặc gửi lời giải LaTeX cho từng câu rồi lưu cập nhật.`,
     );
     setErrorMsg(null);
-  }, [editingExam]);
+
+    if (adminFlag && user && !ex.isSample) {
+      let cancelled = false;
+      setLoadingTeacherFile(true);
+      fetchTeacherAnswerAsset(user, ex)
+        .then((asset) => {
+          if (!cancelled) setTeacherAnswerAsset(asset);
+        })
+        .catch(() => {
+          if (!cancelled) setTeacherAnswerAsset(null);
+        })
+        .finally(() => {
+          if (!cancelled) setLoadingTeacherFile(false);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+    setTeacherAnswerAsset(null);
+  }, [editingExam, adminFlag, user]);
 
   useEffect(() => {
     if (!importedBankQuestions || importedBankQuestions.length === 0) return;
@@ -521,8 +587,9 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     setErrorMsg(null);
     const entries = parseAnswerKeyLocal(answerKeyText);
     if (entries.length === 0) {
+      setAnswerKeyStatus(null);
       setErrorMsg(
-        'Không nhận diện được cặp câu/đáp án. Ví dụ hợp lệ: 1.A 2.B · PHẦN II 1. Đ-S-Đ-Đ · PHẦN III 1. -1,5.',
+        'Không nhận diện được cặp câu/đáp án. Hỗ trợ: 1.A 2.B · 1A 2B · bảng ngang Word/Excel (Câu 1 2 3 / Đáp án A B C) · ABCDABCD · PHẦN II 1. Đ-S-Đ-Đ · PHẦN III 1. -1,5.',
       );
       return;
     }
@@ -531,8 +598,17 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
       entries,
       answerNumberingMode,
     );
+    if (matchedCount === 0) {
+      setAnswerKeyStatus(null);
+      setErrorMsg(
+        `Đã đọc được ${entries.length} mục đáp án nhưng không khớp được với câu hỏi nào trong đề hiện tại. Hãy thử đổi chế độ đánh số ("Theo từng Phần" hoặc "Liên tục") hoặc kiểm tra định dạng câu hỏi.`,
+      );
+      return;
+    }
     setQuestions(updated);
-    setAnswerKeyStatus(`Đã cập nhật đáp án cho ${matchedCount}/${questions.length} câu hỏi.`);
+    setAnswerKeyStatus(
+      `Đã đọc ${entries.length} mục và cập nhật đáp án cho ${matchedCount}/${questions.length} câu hỏi.`,
+    );
   };
 
   const handleApplyBulkSolutions = () => {
@@ -547,28 +623,126 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     setErrorMsg(null);
     const parsed = parseBulkLatexSolutions(bulkSolutionsText);
     if (parsed.length === 0) {
+      setBulkSolutionsStatus(null);
       setErrorMsg(
-        'Không nhận diện được lời giải theo từng câu. Hãy đánh dấu dạng "Câu 1: ...", "Câu 2: ..." hoặc các khối \\loigiai{...}.',
+        'Không nhận diện được lời giải theo từng câu. Hãy đánh dấu dạng "Câu 1: ...", "Bài 1: ..." hoặc các khối \\loigiai{...}.',
       );
       return;
     }
 
     const byOrder = new Map<number, string>();
-    parsed.forEach((item) => byOrder.set(item.questionNumber, item.explanation));
+    const byPartAndNum = new Map<string, string>();
+    parsed.forEach((item) => {
+      byOrder.set(item.questionNumber, item.explanation);
+      if (item.part) {
+        byPartAndNum.set(`${item.part}:${item.questionNumber}`, item.explanation);
+      }
+    });
+
+    const partBuckets: Record<'I' | 'II' | 'III' | 'TL', ExamQuestion[]> = {
+      I: questions.filter((q) => q.part === 'I'),
+      II: questions.filter((q) => q.part === 'II'),
+      III: questions.filter((q) => q.part === 'III'),
+      TL: questions.filter((q) => q.part === 'TL' || q.type === 'essay'),
+    };
+    const indexInPartById = new Map<string, number>();
+    (['I', 'II', 'III', 'TL'] as const).forEach((p) => {
+      partBuckets[p].forEach((q, idx) => {
+        indexInPartById.set(q.id, idx + 1);
+      });
+    });
 
     let matched = 0;
-    setQuestions((prev) =>
-      prev.map((q) => {
-        const hit = byOrder.get(q.order);
-        if (!hit) return q;
-        matched += 1;
-        return { ...q, explanation: hit };
-      }),
-    );
-    setExpandedExplanationIds(questions.map((q) => q.id));
+    const nextQuestions = questions.map((q) => {
+      const normalizedPart: 'I' | 'II' | 'III' | 'TL' =
+        q.part === 'TL' || q.type === 'essay' ? 'TL' : q.part;
+      const partIdx = indexInPartById.get(q.id) || q.order;
+      const hit =
+        byPartAndNum.get(`${normalizedPart}:${partIdx}`) ??
+        byPartAndNum.get(`${normalizedPart}:${q.order}`) ??
+        byOrder.get(q.order);
+      if (!hit) return q;
+      matched += 1;
+      return { ...q, explanation: hit };
+    });
+
+    if (matched === 0) {
+      setBulkSolutionsStatus(null);
+      setErrorMsg(
+        `Đã tách được ${parsed.length} lời giải nhưng không khớp số thứ tự với ${questions.length} câu hỏi hiện có.`,
+      );
+      return;
+    }
+
+    setQuestions(nextQuestions);
+    setExpandedExplanationIds(nextQuestions.map((q) => q.id));
     setBulkSolutionsStatus(
-      `Đã gắn lời giải LaTeX cho ${matched}/${questions.length} câu hỏi.`,
+      `Đã gắn lời giải LaTeX cho ${matched}/${nextQuestions.length} câu hỏi.`,
     );
+  };
+
+  const handleUploadTeacherAnswerFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !adminFlag) return;
+    if (!user) {
+      onRequestSignIn();
+      return;
+    }
+    setUploadingTeacherFile(true);
+    setErrorMsg(null);
+    try {
+      const asset = await uploadTeacherAnswerFile(file, user.uid);
+      setTeacherAnswerAsset(asset);
+      setTeacherAnswerRemoved(false);
+      setParseStatusMsg(
+        `Đã chọn file đáp án giảng viên "${asset.fileName}" (sẽ được lưu riêng tư cho Admin khi bấm Lưu/Xuất bản đề).`,
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Không thể tải lên file đáp án giảng viên.',
+      );
+    } finally {
+      setUploadingTeacherFile(false);
+    }
+  };
+
+  const handleAttachTeacherAnswerUrl = () => {
+    if (!adminFlag) return;
+    const safeUrl = getSafeAnswerFileHref(teacherAnswerUrlInput);
+    if (!safeUrl || teacherAnswerUrlInput.trim().startsWith('data:')) {
+      setErrorMsg('Vui lòng nhập đường dẫn hợp lệ (bắt đầu bằng https:// hoặc http://).');
+      return;
+    }
+    const lower = safeUrl.toLowerCase();
+    const mime = lower.includes('.docx')
+      ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      : lower.includes('.doc')
+        ? 'application/msword'
+        : 'application/pdf';
+    const fileName =
+      teacherAnswerNameInput.trim() ||
+      (mime.includes('pdf')
+        ? `Dap-an-giang-vien-${sourceCode || 'de-thi'}.pdf`
+        : `Dap-an-giang-vien-${sourceCode || 'de-thi'}.docx`);
+
+    setTeacherAnswerAsset({
+      fileUrl: safeUrl,
+      fileName: fileName.slice(0, 200),
+      mimeType: mime,
+    });
+    setTeacherAnswerRemoved(false);
+    setTeacherAnswerUrlInput('');
+    setTeacherAnswerNameInput('');
+    setErrorMsg(null);
+    setParseStatusMsg(
+      'Đã gắn đường dẫn file đáp án giảng viên (chỉ Admin xem thấy sau khi lưu đề).',
+    );
+  };
+
+  const handleRemoveTeacherAnswerAsset = () => {
+    setTeacherAnswerAsset(null);
+    setTeacherAnswerRemoved(true);
   };
 
   const getQuestionIssues = (q: ExamQuestion): string[] => {
@@ -860,6 +1034,15 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
         saveAsPersonal,
       });
 
+      if (adminFlag) {
+        const savedExamRef = { id, isPersonal: saveAsPersonal, isSample: false };
+        if (teacherAnswerAsset) {
+          await saveTeacherAnswerAsset(user, savedExamRef, teacherAnswerAsset);
+        } else if (teacherAnswerRemoved && editingExam) {
+          await deleteTeacherAnswerAsset(user, savedExamRef).catch(() => undefined);
+        }
+      }
+
       const bankIds = normalizedQs
         .map((q) => q.sourceBankId)
         .filter((x): x is string => Boolean(x));
@@ -909,6 +1092,40 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     onPreviewInExamRoom(previewExam, reindexQuestions(questions));
   };
 
+  const handleOpenCurrentDraftDetail = () => {
+    if (!adminFlag || questions.length === 0) return;
+    const normalizedQs = reindexQuestions(questions);
+    const counts = buildExamSummaryCounts(normalizedQs);
+    const targetExam: Exam = editingExam
+      ? {
+          ...editingExam.exam,
+          title: examTitle.trim() || editingExam.exam.title,
+          subject,
+          grade,
+          sourceCode,
+          examFormat,
+          durationMinutes: Number(durationMinutes) || 90,
+          status,
+          showScoreToStudent,
+          ...counts,
+        }
+      : {
+          id: `draft_preview_${Date.now()}`,
+          title: examTitle.trim() || 'Đề thi đang soạn',
+          subject,
+          grade,
+          sourceCode,
+          examFormat,
+          durationMinutes: Number(durationMinutes) || 90,
+          status,
+          showScoreToStudent,
+          ...counts,
+          authorId: user?.uid || 'admin',
+          isSample: true,
+        };
+    setDetailModalExam({ exam: targetExam, questions: normalizedQs });
+  };
+
   const jumpToQuestion = (qId: string) => {
     const el = document.getElementById(`studio-question-${qId}`);
     if (el) {
@@ -946,6 +1163,10 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                 setQuestions([]);
                 setExpandedExplanationIds([]);
                 setShowScoreToStudent(true);
+                setTeacherAnswerAsset(null);
+                setTeacherAnswerRemoved(false);
+                setTeacherAnswerUrlInput('');
+                setTeacherAnswerNameInput('');
                 setExamTitle('Đề thi thử THPT Quốc Gia 2026 — Đề mới');
                 setParseStatusMsg(null);
               }}
@@ -993,6 +1214,16 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
             </button>
             {questions.length > 0 && (
               <>
+                {adminFlag && (
+                  <button
+                    type="button"
+                    onClick={handleOpenCurrentDraftDetail}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-blue-200 bg-blue-50/70 text-xs font-semibold text-blue-800 hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    Xem đề &amp; thông tin
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setPdfModalConfig({ open: true, includeAnswers: false })}
@@ -1132,6 +1363,114 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
               Cho phép học sinh xem điểm, đáp án đúng/sai và lời giải LaTeX ngay sau khi nộp bài
             </span>
           </label>
+
+          {/* Admin-Only Teacher Answer Key Upload (PDF / Word) */}
+          {adminFlag && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Lock className="w-4 h-4 text-amber-700 shrink-0" />
+                  <div>
+                    <div className="text-xs sm:text-sm font-display font-bold text-slate-900">
+                      File đáp án cho Giảng viên (PDF / Word — nếu có)
+                    </div>
+                    <p className="text-[11px] text-amber-900">
+                      Chỉ tài khoản Admin mới được phép xem và tải file này; học sinh hoàn toàn không thấy.
+                    </p>
+                  </div>
+                </div>
+                {loadingTeacherFile && (
+                  <span className="text-[11px] text-slate-500">Đang tải file hiện có...</span>
+                )}
+              </div>
+
+              {teacherAnswerAsset && getSafeAnswerFileHref(teacherAnswerAsset.fileUrl) ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg border border-emerald-200 bg-white">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <FileText className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-900 truncate">
+                        {teacherAnswerAsset.fileName}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {teacherAnswerAsset.mimeType.includes('pdf')
+                          ? 'File PDF đáp án giảng viên'
+                          : 'File Word đáp án giảng viên (.doc/.docx)'}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <a
+                      href={getSafeAnswerFileHref(teacherAnswerAsset.fileUrl)!}
+                      download={teacherAnswerAsset.fileName}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Tải xem
+                    </a>
+                    <button
+                      type="button"
+                      onClick={handleRemoveTeacherAnswerAsset}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-red-200 bg-white text-xs font-semibold text-red-700 hover:bg-red-50"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Gỡ file
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="flex flex-col lg:flex-row lg:items-center gap-2.5">
+                <label className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer transition-colors whitespace-nowrap shrink-0">
+                  <Upload className="w-3.5 h-3.5 text-blue-700" />
+                  <span>
+                    {uploadingTeacherFile
+                      ? 'Đang tải file...'
+                      : teacherAnswerAsset
+                        ? 'Thay file PDF / Word'
+                        : 'Tải lên file PDF / Word (.pdf, .doc, .docx)'}
+                  </span>
+                  <input
+                    type="file"
+                    accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    disabled={uploadingTeacherFile}
+                    onChange={handleUploadTeacherAnswerFile}
+                    className="hidden"
+                  />
+                </label>
+
+                <span className="text-[11px] text-slate-500 hidden lg:inline">hoặc</span>
+
+                <div className="flex-1 flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="url"
+                    value={teacherAnswerUrlInput}
+                    onChange={(e) => setTeacherAnswerUrlInput(e.target.value)}
+                    placeholder="Dán link Google Drive / file PDF hoặc Word (tùy chọn)..."
+                    className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <input
+                    type="text"
+                    value={teacherAnswerNameInput}
+                    onChange={(e) => setTeacherAnswerNameInput(e.target.value)}
+                    placeholder="Tên hiển thị"
+                    className="sm:w-36 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <button
+                    type="button"
+                    disabled={!teacherAnswerUrlInput.trim()}
+                    onClick={handleAttachTeacherAnswerUrl}
+                    className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap shrink-0"
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    Gắn link
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Hairline Divider + Pure LaTeX Input */}
@@ -1352,7 +1691,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                   Nạp bảng đáp án nhanh
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Dán bảng đáp án dạng chữ (1.A 2.B · PHẦN II 1. Đ-S-Đ-Đ · PHẦN III 1. -1,5) để tự động khớp vào các câu.
+                  Hỗ trợ dán bảng đáp án từ Word/Excel (hàng ngang hoặc cột), dạng chữ (<span className="font-mono-code">1.A 2.B · 1A 2B · ABCDABCD</span>), Đúng/Sai (<span className="font-mono-code">1. Đ-S-Đ-Đ · 1. Đ S Đ S · 1a) Đúng...</span>) và Trả lời ngắn (<span className="font-mono-code">1. -1,5</span>).
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1373,7 +1712,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                   type="button"
                   onClick={() =>
                     setAnswerKeyText(
-                      `PHẦN I\n1.A 2.B 3.C 4.D\nPHẦN II\n1. Đ-S-Đ-Đ\n2. ĐĐSS\nPHẦN III\n1. 12\n2. -1,5`,
+                      `PHẦN I\n1.A 2.B 3.C 4.D\nPHẦN II\n1. Đ-S-Đ-Đ\n2. Đ S Đ S\nPHẦN III\n1. 12\n2. -1,5`,
                     )
                   }
                   className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-100"
@@ -1387,8 +1726,8 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
               <textarea
                 value={answerKeyText}
                 onChange={(e) => setAnswerKeyText(e.target.value)}
-                rows={2}
-                placeholder="1.A 2.B 3.C · PHẦN II 1. Đ-S-Đ-Đ · PHẦN III 1. -1,5"
+                rows={4}
+                placeholder={`Dán toàn bộ bảng đáp án vào đây (hỗ trợ cả copy từ Word/Excel/PDF):\nPHẦN I: 1.A 2.B 3.C hoặc A B C D...\nPHẦN II: 1. Đ-S-Đ-Đ hoặc 1 | Đ | S | Đ | Đ\nPHẦN III: 1. 12  2. -1,5`}
                 className="flex-1 rounded-lg border border-slate-300 bg-white p-3 text-xs sm:text-sm font-mono-code text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
               <button
@@ -2427,6 +2766,21 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {adminFlag && (
+                        <button
+                          type="button"
+                          disabled={loadingDetailExamId === ex.id}
+                          onClick={() => handleOpenManagedExamDetail(ex)}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-blue-200 bg-blue-50/70 text-xs font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                          title="Xem toàn bộ nội dung đề, lời giải, thống kê và file đáp án Giảng viên"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>
+                            {loadingDetailExamId === ex.id ? 'Đang mở...' : 'Xem đề & Thông tin'}
+                          </span>
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         onClick={() => handleToggleManagedExamAnswers(ex)}
@@ -2501,6 +2855,30 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
           allowIncludeAnswers={true}
           initialIncludeAnswers={pdfModalConfig.includeAnswers}
           onClose={() => setPdfModalConfig((prev) => ({ ...prev, open: false }))}
+        />
+      )}
+
+      {detailModalExam && adminFlag && (
+        <AdminExamDetailModal
+          exam={detailModalExam.exam}
+          questions={detailModalExam.questions}
+          user={user}
+          onClose={() => setDetailModalExam(null)}
+          onEditExam={
+            onEditExistingExam
+              ? (target) => {
+                  setDetailModalExam(null);
+                  if (!target.isSample) onEditExistingExam(target);
+                }
+              : undefined
+          }
+          onPreviewInExamRoom={onPreviewInExamRoom}
+          onTeacherAssetChanged={(examId, asset) => {
+            if (editingExam?.exam.id === examId) {
+              setTeacherAnswerAsset(asset);
+              setTeacherAnswerRemoved(!asset);
+            }
+          }}
         />
       )}
     </div>

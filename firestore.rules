@@ -100,6 +100,20 @@ service cloud.firestore {
             && request.resource.data.updatedAt == request.time;
           allow delete: if isSignedIn() && request.auth.uid == uid;
         }
+
+        match /adminAssets/{assetId} {
+          allow get: if isValidId(assetId) && isAdmin() && request.auth.uid == uid;
+          allow list: if isAdmin() && request.auth.uid == uid;
+          allow create, update: if isValidId(assetId) && isAdmin() && request.auth.uid == uid
+            && request.resource.data.keys().hasAll(['fileUrl', 'fileName', 'mimeType', 'updatedBy', 'updatedAt'])
+            && request.resource.data.keys().hasOnly(['fileUrl', 'fileName', 'mimeType', 'updatedBy', 'updatedAt'])
+            && request.resource.data.fileUrl is string && request.resource.data.fileUrl.size() >= 1 && request.resource.data.fileUrl.size() <= 900000
+            && request.resource.data.fileName is string && request.resource.data.fileName.size() >= 1 && request.resource.data.fileName.size() <= 200
+            && request.resource.data.mimeType is string && request.resource.data.mimeType.size() >= 1 && request.resource.data.mimeType.size() <= 140
+            && request.resource.data.updatedBy == request.auth.uid
+            && request.resource.data.updatedAt == request.time;
+          allow delete: if isValidId(assetId) && isAdmin() && request.auth.uid == uid;
+        }
       }
 
       match /attempts/{attemptId} {
@@ -207,6 +221,20 @@ service cloud.firestore {
         allow get, list: if isSignedIn()
           && (get(/databases/$(database)/documents/exams/$(examId)).data.status == 'published' || isAdmin());
         allow create, update, delete: if isValidId(questionId) && isAdmin();
+      }
+
+      match /adminAssets/{assetId} {
+        allow get: if isValidId(assetId) && isAdmin();
+        allow list: if isAdmin();
+        allow create, update: if isValidId(assetId) && isAdmin()
+          && request.resource.data.keys().hasAll(['fileUrl', 'fileName', 'mimeType', 'updatedBy', 'updatedAt'])
+          && request.resource.data.keys().hasOnly(['fileUrl', 'fileName', 'mimeType', 'updatedBy', 'updatedAt'])
+          && request.resource.data.fileUrl is string && request.resource.data.fileUrl.size() >= 1 && request.resource.data.fileUrl.size() <= 900000
+          && request.resource.data.fileName is string && request.resource.data.fileName.size() >= 1 && request.resource.data.fileName.size() <= 200
+          && request.resource.data.mimeType is string && request.resource.data.mimeType.size() >= 1 && request.resource.data.mimeType.size() <= 140
+          && request.resource.data.updatedBy == request.auth.uid
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if isValidId(assetId) && isAdmin();
       }
     }
 

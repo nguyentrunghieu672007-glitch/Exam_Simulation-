@@ -37,6 +37,7 @@ import type {
   StudentAnswersMap,
   StudentEnrolledClass,
   StudentQuestionAnswer,
+  TeacherAnswerAsset,
   WrongQuestionRecord,
 } from '../types/exam';
 
@@ -2708,6 +2709,156 @@ export async function backfillHistoricalStudentMistakes(
     updatedWrongQuestions,
   };
 }
+
+// ==========================================
+// ADMIN-ONLY TEACHER ANSWER KEY FILE (PDF / WORD)
+// ==========================================
+
+function resolveTeacherFileMimeType(file: File): string | null {
+  const name = (file.name || '').toLowerCase();
+  const type = (file.type || '').toLowerCase();
+  if (type === 'application/pdf' || name.endsWith('.pdf')) {
+    return 'application/pdf';
+  }
+  if (
+    type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+    name.endsWith('.docx')
+  ) {
+    return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  }
+  if (type === 'application/msword' || name.endsWith('.doc')) {
+    return 'application/msword';
+  }
+  return null;
+}
+
+export async function uploadTeacherAnswerFile(
+  file: File,
+  uid: string,
+): Promise<TeacherAnswerAsset> {
+  const canonicalMime = resolveTeacherFileMimeType(file);
+  if (!canonicalMime) {
+    throw new Error(
+      'Chỉ hỗ trợ file đáp án giảng viên định dạng PDF (.pdf) hoặc Word (.doc, .docx).',
+    );
+  }
+  const safeName = (file.name || 'dap-an-giang-vien').trim().slice(0, 200);
+
+  // Store files <= 650KB directly as Data URL in admin-only subcollection for guaranteed persistence
+  if (file.size <= 650 * 1024) {
+    const rawDataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Không thể đọc file đáp án đã chọn.'));
+      reader.readAsDataURL(file);
+    });
+    const base64Idx = rawDataUrl.indexOf(';base64,');
+    const normalizedDataUrl =
+      base64Idx !== -1 ? `data:${canonicalMime}${rawDataUrl.slice(base64Idx)}` : rawDataUrl;
+
+    if (normalizedDataUrl.length <= 895000) {
+      return {
+        fileUrl: normalizedDataUrl,
+        fileName: safeName,
+        mimeType: canonicalMime,
+      };
+    }
+  }
+
+  // Fallback for larger files (> 650KB): Firebase Storage
+  try {
+    const cleanFileName = safeName.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const fileRef = storageRef(storage, `teacher_answer_keys/${uid}/${Date.now()}_${cleanFileName}`);
+    const uploadPromise = uploadBytes(fileRef, file, { contentType: canonicalMime }).then(() =>
+      getDownloadURL(fileRef),
+    );
+    const timeoutPromise = new Promise<never>((_, reject) =>
+      window.setTimeout(() => reject(new Error('STORAGE_TIMEOUT')), 9000),
+    );
+    const url = await Promise.race([uploadPromise, timeoutPromise]);
+    return {
+      fileUrl: url,
+      fileName: safeName,
+      mimeType: canonicalMime,
+    };
+  } catch {
+    throw new Error(
+      'File lớn hơn 650KB và Firebase Storage chưa bật quyền lưu trữ. Hãy nén file dưới 650KB hoặc dán đường dẫn Google Drive / URL trực tiếp.',
+    );
+  }
+}
+
+function getTeacherAnswerAssetDocInfo(
+  user: User,
+  exam: Pick<Exam, 'id' | 'isPersonal'>,
+) {
+  const safeId = sanitizeId(exam.id);
+  if (exam.isPersonal) {
+    return {
+      path: `users/${user.uid}/personalExams/${safeId}/adminAssets/teacherAnswerKey`,
+      ref: doc(db, 'users', user.uid, 'personalExams', safeId, 'adminAssets', 'teacherAnswerKey'),
+    };
+  }
+  return {
+    path: `exams/${safeId}/adminAssets/teacherAnswerKey`,
+    ref: doc(db, 'exams', safeId, 'adminAssets', 'teacherAnswerKey'),
+  };
+}
+
+export async function fetchTeacherAnswerAsset(
+  user: User | null,
+  exam: Pick<Exam, 'id' | 'isPersonal' | 'isSample'>,
+): Promise<TeacherAnswerAsset | null> {
+  if (!user || !isUserAdmin(user) || exam.isSample) return null;
+  const { path, ref } = getTeacherAnswerAssetDocInfo(user, exam);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return null;
+    return snap.data() as TeacherAnswerAsset;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function saveTeacherAnswerAsset(
+  user: User,
+  exam: Pick<Exam, 'id' | 'isPersonal' | 'isSample'>,
+  asset: TeacherAnswerAsset,
+): Promise<void> {
+  if (!isUserAdmin(user)) {
+    throw new Error('Chỉ tài khoản Admin mới có quyền lưu file đáp án giảng viên.');
+  }
+  if (exam.isSample) return;
+  const { path, ref } = getTeacherAnswerAssetDocInfo(user, exam);
+  try {
+    await setDoc(ref, {
+      fileUrl: asset.fileUrl.trim().slice(0, 895000),
+      fileName: (asset.fileName || 'dap-an-giang-vien').trim().slice(0, 200),
+      mimeType: (asset.mimeType || 'application/pdf').trim().slice(0, 140),
+      updatedBy: user.uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteTeacherAnswerAsset(
+  user: User,
+  exam: Pick<Exam, 'id' | 'isPersonal' | 'isSample'>,
+): Promise<void> {
+  if (!isUserAdmin(user)) {
+    throw new Error('Chỉ tài khoản Admin mới có quyền xóa file đáp án giảng viên.');
+  }
+  if (exam.isSample) return;
+  const { path, ref } = getTeacherAnswerAssetDocInfo(user, exam);
+  try {
+    await deleteDoc(ref);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 
 
 

@@ -6,6 +6,7 @@ import {
   BookOpen,
   Clock,
   Download,
+  Eye,
   FilePlus2,
   GraduationCap,
   KeyRound,
@@ -18,6 +19,7 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
+import { AdminExamDetailModal } from './components/AdminExamDetailModal';
 import { AdminExamStudio } from './components/AdminExamStudio';
 import { AdminMistakesView } from './components/AdminMistakesView';
 import { ClassroomsView } from './components/ClassroomsView';
@@ -89,8 +91,13 @@ function MainApp() {
     exam: Exam;
     questions: ExamQuestion[];
   } | null>(null);
+  const [adminDetailModalData, setAdminDetailModalData] = useState<{
+    exam: Exam;
+    questions: ExamQuestion[];
+  } | null>(null);
   const [loadingExamId, setLoadingExamId] = useState<string | null>(null);
   const [loadingAnswerKeyId, setLoadingAnswerKeyId] = useState<string | null>(null);
+  const [loadingAdminDetailId, setLoadingAdminDetailId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [viewAsRole, setViewAsRole] = useState<'admin' | 'student'>(() => {
     try {
@@ -218,6 +225,19 @@ function MainApp() {
       showToast(err instanceof Error ? err.message : 'Không thể tải bảng đáp án của đề thi.');
     } finally {
       setLoadingAnswerKeyId(null);
+    }
+  };
+
+  const handleOpenAdminExamDetail = async (exam: Exam) => {
+    if (!isUserAdmin(user) || viewAsRole !== 'admin') return;
+    setLoadingAdminDetailId(exam.id);
+    try {
+      const questions = await fetchExamQuestions(exam, user?.uid);
+      setAdminDetailModalData({ exam, questions });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể tải nội dung chi tiết đề thi.');
+    } finally {
+      setLoadingAdminDetailId(null);
     }
   };
 
@@ -797,16 +817,28 @@ function MainApp() {
                             {(adminFlag || canDelete) && (
                               <div className="flex items-center gap-1 shrink-0">
                                 {adminFlag && (
-                                  <button
-                                    type="button"
-                                    disabled={loadingAnswerKeyId === exam.id}
-                                    onClick={() => handleOpenAnswerKey(exam)}
-                                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-emerald-200 bg-emerald-50/70 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-                                    title="Xem nhanh bảng đáp án toàn bộ các câu"
-                                  >
-                                    <KeyRound className="w-3 h-3" />
-                                    {loadingAnswerKeyId === exam.id ? 'Đang tải...' : 'Đáp án'}
-                                  </button>
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={loadingAdminDetailId === exam.id}
+                                      onClick={() => handleOpenAdminExamDetail(exam)}
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-blue-200 bg-blue-50/70 text-[11px] font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                                      title="Xem toàn bộ nội dung đề, thống kê và file đáp án Giảng viên"
+                                    >
+                                      <Eye className="w-3 h-3" />
+                                      {loadingAdminDetailId === exam.id ? 'Đang mở...' : 'Xem đề'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={loadingAnswerKeyId === exam.id}
+                                      onClick={() => handleOpenAnswerKey(exam)}
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-emerald-200 bg-emerald-50/70 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                                      title="Xem nhanh bảng đáp án toàn bộ các câu"
+                                    >
+                                      <KeyRound className="w-3 h-3" />
+                                      {loadingAnswerKeyId === exam.id ? 'Đang tải...' : 'Đáp án'}
+                                    </button>
+                                  </>
                                 )}
                                 {canDelete && adminFlag && (
                                   <button
@@ -1010,6 +1042,19 @@ function MainApp() {
           questions={answerKeyModalData.questions}
           onClose={() => setAnswerKeyModalData(null)}
           onEditExam={handleEditExam}
+        />
+      )}
+
+      {adminDetailModalData && adminFlag && (
+        <AdminExamDetailModal
+          exam={adminDetailModalData.exam}
+          questions={adminDetailModalData.questions}
+          user={user}
+          onClose={() => setAdminDetailModalData(null)}
+          onEditExam={handleEditExam}
+          onPreviewInExamRoom={(exam, questions) =>
+            setActiveExamSession({ exam, questions })
+          }
         />
       )}
     </div>

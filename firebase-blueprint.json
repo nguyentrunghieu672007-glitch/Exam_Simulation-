@@ -698,6 +698,35 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "TeacherAnswerAsset": {
+      "title": "TeacherAnswerAsset",
+      "description": "Admin-only PDF or Word answer key file attached to an exam for instructor reference.",
+      "type": "object",
+      "properties": {
+        "fileUrl": {
+          "type": "string",
+          "maxLength": 900000
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "mimeType": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["fileUrl", "fileName", "mimeType", "updatedBy", "updatedAt"]
     }
   },
   "firestore": {
@@ -721,6 +750,10 @@
       "schema": { "$ref": "#/entities/ExamQuestion" },
       "description": "Questions belonging to an official exam."
     },
+    "/exams/{examId}/adminAssets/{assetId}": {
+      "schema": { "$ref": "#/entities/TeacherAnswerAsset" },
+      "description": "Admin-only teacher answer key PDF/Word files for an official exam."
+    },
     "/users/{uid}/personalExams/{examId}": {
       "schema": { "$ref": "#/entities/Exam" },
       "description": "Personal imported practice exams owned by the signed-in user."
@@ -728,6 +761,10 @@
     "/users/{uid}/personalExams/{examId}/questions/{questionId}": {
       "schema": { "$ref": "#/entities/ExamQuestion" },
       "description": "Questions belonging to a personal imported practice exam."
+    },
+    "/users/{uid}/personalExams/{examId}/adminAssets/{assetId}": {
+      "schema": { "$ref": "#/entities/TeacherAnswerAsset" },
+      "description": "Admin-only teacher answer key PDF/Word files for a personal exam."
     },
     "/users/{uid}/attempts/{attemptId}": {
       "schema": { "$ref": "#/entities/ExamAttempt" },

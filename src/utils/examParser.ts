@@ -30,6 +30,21 @@ export function getSafePdfHref(rawUrl?: string | null): string | null {
   return null;
 }
 
+export function getSafeAnswerFileHref(rawUrl?: string | null): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (
+    /^data:(?:application\/(?:pdf|msword|vnd\.openxmlformats-officedocument\.wordprocessingml\.document|octet-stream))(?:;[^,]*)?;base64,[A-Za-z0-9+/=\s]+$/i.test(
+      trimmed,
+    )
+  ) {
+    return trimmed;
+  }
+  return null;
+}
+
 export function normalizeShortAnswer(value: string | undefined): string {
   if (!value) return '';
   return value.trim().replace(/,/g, '.').replace(/\s+/g, '');
@@ -994,25 +1009,72 @@ export interface ParsedAnswerKeyEntry {
   shortAnswer?: string;
 }
 
+function parseTfBooleanToken(raw: string): boolean {
+  const upper = raw.trim().toUpperCase();
+  return upper.startsWith('Đ') || upper.startsWith('D') || upper.startsWith('T');
+}
+
+function parseTfSequenceToken(raw: string): [boolean, boolean, boolean, boolean] | null {
+  const normalized = raw
+    .replace(/đúng/gi, 'Đ')
+    .replace(/sai/gi, 'S')
+    .replace(/\btrue\b/gi, 'T')
+    .replace(/\bfalse\b/gi, 'F')
+    .toUpperCase();
+
+  // Strip optional a), b), c), d) prefixes if written like "a-Đ b-S c-Đ d-S"
+  const withoutSubLabels = normalized.replace(/(?:^|[\s,;|/])[A-D]\s*[.):\-]?\s*(?=[ĐSTF])/g, ' ');
+  const chars = withoutSubLabels.replace(/[^ĐSTF]/g, '');
+  if (chars.length !== 4) return null;
+  return [
+    chars[0] === 'Đ' || chars[0] === 'T',
+    chars[1] === 'Đ' || chars[1] === 'T',
+    chars[2] === 'Đ' || chars[2] === 'T',
+    chars[3] === 'Đ' || chars[3] === 'T',
+  ];
+}
+
+function normalizeShortNumberToken(raw: string): string {
+  return raw
+    .replace(/[–—−]/g, '-')
+    .replace(/\s+/g, '')
+    .slice(0, 4);
+}
+
 /**
  * Parse raw pasted answer key text locally in all common Vietnamese formats:
- * - "1.A 2.B 3.C" or "1A 2B 3C"
- * - "Phần I ... Phần II: Câu 1: Đ-S-Đ-Đ ... Phần III: Câu 1: -1,5"
- * - "1: a) Đ, b) S, c) Đ, d) S"
+ * - "1.A 2.B 3.C" or "1A 2B 3C" or "1/A 2/B" or "Câu 1: Đáp án A"
+ * - Word / Excel / PDF tables ("Câu  1  2  3\nĐáp án  A  B  C" or "1\tA")
+ * - Pure unnumbered MCQ answer lists ("A B C D A B C D" or "ABCDABCD")
+ * - "PHẦN I ... PHẦN II: Câu 1: Đ-S-Đ-Đ / Đ S Đ S / Đúng-Sai-Đúng-Đúng ... PHẦN III: Câu 1: -1,5"
+ * - Multiline or single-line verbose Part II ("1: a) Đúng, b) Sai, c) Đúng, d) Sai")
  */
 export function parseAnswerKeyLocal(rawText: string): ParsedAnswerKeyEntry[] {
   const entries: ParsedAnswerKeyEntry[] = [];
-  const text = rawText.replace(/\r\n/g, '\n');
+  const text = rawText
+    .replace(/\r\n/g, '\n')
+    .replace(/\u00A0/g, ' ')
+    .replace(/[–—−]/g, '-');
 
-  // Split into sections if PHẦN I / II / III headings exist
-  const sectionRegex = /PHẦN\s+(I{1,3})\b/gi;
-  const markers: Array<{ index: number; part: 'I' | 'II' | 'III' }> = [];
+  // Split into sections if PHẦN I / II / III / IV / TỰ LUẬN headings exist
+  const sectionRegex =
+    /(?:^|\n|\s)(?:(?:PHẦN|Phần)\s*(IV|I{1,3}|[1-4])(?![a-zA-Z0-9À-ỹ])|(?:PHẦN|Phần)\s+TỰ\s+LUẬN\b)/g;
+  const markers: Array<{ index: number; part: 'I' | 'II' | 'III' | 'TL' }> = [];
   let sm: RegExpExecArray | null;
   while ((sm = sectionRegex.exec(text)) !== null) {
-    markers.push({ index: sm.index, part: sm[1].toUpperCase() as 'I' | 'II' | 'III' });
+    const rawToken = (sm[1] || '').toUpperCase();
+    const mappedPart: 'I' | 'II' | 'III' | 'TL' =
+      rawToken === 'I' || rawToken === '1'
+        ? 'I'
+        : rawToken === 'II' || rawToken === '2'
+          ? 'II'
+          : rawToken === 'III' || rawToken === '3'
+            ? 'III'
+            : 'TL';
+    markers.push({ index: sm.index, part: mappedPart });
   }
 
-  const slices: Array<{ part: 'I' | 'II' | 'III' | 'AUTO'; content: string }> = [];
+  const slices: Array<{ part: 'I' | 'II' | 'III' | 'TL' | 'AUTO'; content: string }> = [];
   if (markers.length === 0) {
     slices.push({ part: 'AUTO', content: text });
   } else {
@@ -1027,61 +1089,230 @@ export function parseAnswerKeyLocal(rawText: string): ParsedAnswerKeyEntry[] {
   }
 
   for (const slice of slices) {
-    const content = slice.content;
+    if (slice.part === 'TL') continue;
+    const sectionPart: 'AUTO' | 'I' | 'II' | 'III' = slice.part;
+    let working = slice.content;
+    const sliceEntries: ParsedAnswerKeyEntry[] = [];
 
-    // 1. Check verbose a) Đ, b) S, c) Đ, d) S per Câu X
+    // 1. Verbose a) Đúng/Đ, b) Sai/S, c) ..., d) ... per Câu X (safe across multiline & notes)
     const tfVerboseRegex =
-      /(?:Câu\s*)?(\d{1,3})\s*[.:)]\s*(?:a\)\s*([ĐSTF])[^\nb]*?b\)\s*([ĐSTF])[^\nc]*?c\)\s*([ĐSTF])[^\nd]*?d\)\s*([ĐSTF]))/gi;
-    const handledVerboseNums = new Set<number>();
-    let vm: RegExpExecArray | null;
-    while ((vm = tfVerboseRegex.exec(content)) !== null) {
-      const num = Number(vm[1]);
-      handledVerboseNums.add(num);
-      const toBool = (ch: string) => ch.toUpperCase() === 'Đ' || ch.toUpperCase() === 'T';
-      entries.push({
-        part: slice.part === 'AUTO' ? 'II' : slice.part,
-        questionNumber: num,
-        tfBooleans: [toBool(vm[2]), toBool(vm[3]), toBool(vm[4]), toBool(vm[5])],
-      });
-    }
-
-    // 2. Compact token pairs: "1.A", "1A", "1: Đ-S-Đ-Đ", "1: ĐĐSS", "1: -1,5"
-    const pairRegex =
-      /(?:Câu\s*)?(\d{1,3})\s*(?:[.:)\-]\s*|\s+)(?:([ĐSTF](?:\s*[-–,/]\s*[ĐSTF]){3}|[ĐSTF]{4})|([A-D])(?![a-zA-Z0-9])|(-?\d+(?:[.,]\d+)?))/gi;
-    let pm: RegExpExecArray | null;
-    while ((pm = pairRegex.exec(content)) !== null) {
-      const num = Number(pm[1]);
-      if (handledVerboseNums.has(num)) continue;
-
-      if (pm[2]) {
-        const chars = pm[2].toUpperCase().replace(/[^ĐSTF]/g, '');
-        if (chars.length === 4) {
-          const toBool = (c: string) => c === 'Đ' || c === 'T';
-          entries.push({
-            part: slice.part === 'AUTO' ? 'II' : slice.part,
+      /(?:^|\n|\s)(?:Câu\s*)?(\d{1,3})\s*(?:[.:)\-|]\s*|\s*\n\s*)a\s*[.):\-]?\s*(Đúng|Sai|[ĐSTF])(?![a-zA-Z0-9À-ỹ])[\s\S]{0,160}?b\s*[.):\-]?\s*(Đúng|Sai|[ĐSTF])(?![a-zA-Z0-9À-ỹ])[\s\S]{0,160}?c\s*[.):\-]?\s*(Đúng|Sai|[ĐSTF])(?![a-zA-Z0-9À-ỹ])[\s\S]{0,160}?d\s*[.):\-]?\s*(Đúng|Sai|[ĐSTF])(?![a-zA-Z0-9À-ỹ])/gi;
+    working = working.replace(
+      tfVerboseRegex,
+      (_full, numStr: string, v1: string, v2: string, v3: string, v4: string) => {
+        const num = Number(numStr);
+        if (num >= 1 && num <= 200) {
+          sliceEntries.push({
+            part: sectionPart === 'AUTO' ? 'II' : sectionPart,
             questionNumber: num,
             tfBooleans: [
-              toBool(chars[0]),
-              toBool(chars[1]),
-              toBool(chars[2]),
-              toBool(chars[3]),
+              parseTfBooleanToken(v1),
+              parseTfBooleanToken(v2),
+              parseTfBooleanToken(v3),
+              parseTfBooleanToken(v4),
             ],
           });
         }
-      } else if (pm[3]) {
-        entries.push({
+        return '\n';
+      },
+    );
+
+    // 2. Horizontal tabular blocks copied from Word / Excel / PDF:
+    //    Line 1: "Câu  1   2   3   4   5..."
+    //    Line 2: "Đáp án  A   B   C   D   A..."
+    const lines = working.split('\n');
+    const consumedLines = new Set<number>();
+
+    const extractTableCells = (line: string, isHeader: boolean): string[] => {
+      let cleaned = line.trim();
+      if (isHeader) {
+        cleaned = cleaned.replace(
+          /^(?:Câu(?:\s*hỏi)?|STT|Mã\s*câu|Bài)\s*[:|\-]?\s*/i,
+          '',
+        );
+      } else {
+        cleaned = cleaned.replace(
+          /^(?:Đáp\s*án|ĐA|Key|Trả\s*lời|KQ)\s*[:|\-]?\s*/i,
+          '',
+        );
+      }
+      if (cleaned.includes('\t') || cleaned.includes('|')) {
+        return cleaned
+          .split(/[\t|]+/)
+          .map((t) => t.trim())
+          .filter(Boolean);
+      }
+      return cleaned.split(/\s+/).filter(Boolean);
+    };
+
+    for (let i = 0; i < lines.length - 1; i++) {
+      if (consumedLines.has(i)) continue;
+      const rawLine = lines[i].trim();
+      if (!rawLine) continue;
+
+      const numTokens = extractTableCells(rawLine, true);
+      if (
+        numTokens.length >= 2 &&
+        numTokens.every((t) => /^(?:Câu\s*)?\d{1,3}[.:)]?$/i.test(t))
+      ) {
+        let j = i + 1;
+        while (j < lines.length && !lines[j].trim()) j++;
+        if (j < lines.length && !consumedLines.has(j)) {
+          const ansTokens = extractTableCells(lines[j].trim(), false);
+          if (ansTokens.length >= 2 && ansTokens.length === numTokens.length) {
+            let matchedRow = false;
+            for (let k = 0; k < numTokens.length; k++) {
+              const num = Number(numTokens[k].replace(/\D/g, ''));
+              const ansTok = ansTokens[k];
+              if (!num || num > 200) continue;
+
+              const tf = parseTfSequenceToken(ansTok);
+              if (tf) {
+                sliceEntries.push({
+                  part: sectionPart === 'AUTO' ? 'II' : sectionPart,
+                  questionNumber: num,
+                  tfBooleans: tf,
+                });
+                matchedRow = true;
+              } else if (/^[A-D]$/i.test(ansTok)) {
+                sliceEntries.push({
+                  part: sectionPart === 'AUTO' ? 'I' : sectionPart,
+                  questionNumber: num,
+                  mcqOption: ansTok.toUpperCase() as 'A' | 'B' | 'C' | 'D',
+                });
+                matchedRow = true;
+              } else if (/^-?\d+(?:[.,]\d+)?$/.test(ansTok)) {
+                sliceEntries.push({
+                  part: sectionPart === 'AUTO' ? 'III' : sectionPart,
+                  questionNumber: num,
+                  shortAnswer: normalizeShortNumberToken(ansTok),
+                });
+                matchedRow = true;
+              }
+            }
+            if (matchedRow) {
+              consumedLines.add(i);
+              consumedLines.add(j);
+            }
+          }
+        }
+      }
+    }
+
+    working = lines
+      .filter((_line, idx) => !consumedLines.has(idx))
+      .join('\n');
+
+    // 3. Pipe/Tab row TF format like "Câu 1 | Đ | S | Đ | Đ" or "1\tĐ\tS\tĐ\tS"
+    const tabularTfRowRegex =
+      /(?:^|\n)\s*(?:Câu\s*)?(\d{1,3})\s*(?:[.:)\-|\t]+|\s+)\s*(Đúng|Sai|[ĐSTF])\s*[|\t/\-,;\s]+\s*(Đúng|Sai|[ĐSTF])\s*[|\t/\-,;\s]+\s*(Đúng|Sai|[ĐSTF])\s*[|\t/\-,;\s]+\s*(Đúng|Sai|[ĐSTF])\s*(?=$|\n|[;|])/gi;
+    working = working.replace(
+      tabularTfRowRegex,
+      (_full, numStr: string, v1: string, v2: string, v3: string, v4: string) => {
+        const num = Number(numStr);
+        if (num >= 1 && num <= 200) {
+          sliceEntries.push({
+            part: sectionPart === 'AUTO' ? 'II' : sectionPart,
+            questionNumber: num,
+            tfBooleans: [
+              parseTfBooleanToken(v1),
+              parseTfBooleanToken(v2),
+              parseTfBooleanToken(v3),
+              parseTfBooleanToken(v4),
+            ],
+          });
+        }
+        return '\n';
+      },
+    );
+
+    // 4. Compact & delimited pairs:
+    //    - TF: "1. Đ-S-Đ-Đ", "1: ĐĐSS", "1. Đ S Đ S", "1. Đúng - Sai - Đúng - Sai"
+    //    - MCQ: "1.A", "1A", "1/A", "Câu 1: Đáp án A", "1 - C"
+    //    - Short Answer: "1. -1,5", "1: 2025", "Câu 1 -1,5", "1\t-1,5" (requires explicit delimiter or "Câu" prefix so stray numbers don't pair together)
+    const tfPattern =
+      '(?:(?:Đúng|Sai|[ĐSTF])(?:\\s*[-,;/|\\s]\\s*(?:Đúng|Sai|[ĐSTF])){3}|[ĐSTF]{4})(?![a-zA-Z0-9À-ỹ])';
+    const pairRegex = new RegExp(
+      `(?:^|[\\s,;|])(?:(Câu\\s*)|)(\\d{1,3})(?:` +
+        `\\s*(?:[.:)\\-/|\\t]\\s*|\\s+)(?:Đáp\\s*án\\s*[:\\-]?\\s*|Chọn\\s*)?(${tfPattern})` +
+        `|\\s*(?:[.:)\\-/|\\t]\\s*|\\s+)?(?:Đáp\\s*án\\s*[:\\-]?\\s*|Chọn\\s*)?([A-D])(?![a-zA-Z0-9À-ỹ)])` +
+        `|(?:\\s*[.:)\\-/|\\t]\\s*|(?<=Câu\\s*\\d{1,3})\\s+)(?:Đáp\\s*án\\s*[:\\-]?\\s*|ĐS\\s*[:=]?\\s*)?(-?\\d+(?:[.,]\\d+)?)(?![a-zA-Z0-9À-ỹ])` +
+        `)`,
+      'gi',
+    );
+
+    let pm: RegExpExecArray | null;
+    while ((pm = pairRegex.exec(working)) !== null) {
+      const hasCauPrefix = Boolean(pm[1]);
+      const num = Number(pm[2]);
+      if (!num || num > 200) continue;
+
+      if (pm[3]) {
+        const tf = parseTfSequenceToken(pm[3]);
+        if (tf) {
+          sliceEntries.push({
+            part: slice.part === 'AUTO' ? 'II' : slice.part,
+            questionNumber: num,
+            tfBooleans: tf,
+          });
+        }
+      } else if (pm[4]) {
+        const rawOpt = pm[4];
+        // Ignore lowercase a-d if inside Part II (likely leftover statement letter)
+        if (slice.part === 'II' && rawOpt === rawOpt.toLowerCase()) continue;
+        sliceEntries.push({
           part: slice.part === 'AUTO' ? 'I' : slice.part,
           questionNumber: num,
-          mcqOption: pm[3].toUpperCase() as 'A' | 'B' | 'C' | 'D',
+          mcqOption: rawOpt.toUpperCase() as 'A' | 'B' | 'C' | 'D',
         });
-      } else if (pm[4]) {
-        entries.push({
+      } else if (pm[5]) {
+        // Guard against matching a standalone "Câu 1" or header without numeric answer unless there was delimiter or Câu prefix
+        if (!hasCauPrefix && !/[.:)\-/|\t]/.test(pm[0])) continue;
+        sliceEntries.push({
           part: slice.part === 'AUTO' ? 'III' : slice.part,
           questionNumber: num,
-          shortAnswer: pm[4].slice(0, 4),
+          shortAnswer: normalizeShortNumberToken(pm[5]),
         });
       }
     }
+
+    // 5. Fallback for unnumbered answer streams (e.g., "A B C D A B C D" or "ABCDABCD" or "Đ-S-Đ-S ...")
+    if (sliceEntries.length === 0) {
+      const bodyOnly = working
+        .replace(/(?:PHẦN|Phần)\s*(?:I{1,3}|[1-3])[^\n]*/g, ' ')
+        .replace(/(?:ĐÁP\s*ÁN|BẢNG\s*ĐÁP\s*ÁN|KEY)\s*[:\-]?/gi, ' ')
+        .trim();
+
+      if (slice.part === 'II') {
+        const lineCandidates = bodyOnly
+          .split(/\n+/)
+          .map((l) => l.trim())
+          .filter(Boolean);
+        lineCandidates.forEach((line, idx) => {
+          const tf = parseTfSequenceToken(line);
+          if (tf) {
+            sliceEntries.push({
+              part: 'II',
+              questionNumber: idx + 1,
+              tfBooleans: tf,
+            });
+          }
+        });
+      } else if (slice.part === 'I' || slice.part === 'AUTO') {
+        const stripped = bodyOnly.replace(/[\s,;|./\-]+/g, '').toUpperCase();
+        if (stripped.length >= 2 && stripped.length <= 120 && /^[A-D]+$/.test(stripped)) {
+          for (let idx = 0; idx < stripped.length; idx++) {
+            sliceEntries.push({
+              part: 'I',
+              questionNumber: idx + 1,
+              mcqOption: stripped[idx] as 'A' | 'B' | 'C' | 'D',
+            });
+          }
+        }
+      }
+    }
+
+    entries.push(...sliceEntries);
   }
 
   return entries;
@@ -1095,6 +1326,28 @@ export function applyAnswerKeyToQuestions(
   const part1 = questions.filter((q) => q.part === 'I');
   const part2 = questions.filter((q) => q.part === 'II');
   const part3 = questions.filter((q) => q.part === 'III');
+
+  // Detect per-part continuous numbering automatically in 'smart' mode
+  // (e.g., Phần II questions have orders 13..16 and pasted key also says "13. Đ-S-Đ-Đ")
+  const detectSectionUsesContinuous = (
+    partKey: 'I' | 'II' | 'III',
+    partList: ExamQuestion[],
+  ): boolean => {
+    if (partList.length === 0) return false;
+    const minOrder = Math.min(...partList.map((q) => q.order));
+    const maxOrder = Math.max(...partList.map((q) => q.order));
+    if (minOrder <= 1) return false;
+    const nums = entries
+      .filter((e) => e.part === partKey)
+      .map((e) => e.questionNumber);
+    if (nums.length === 0) return false;
+    const minEntry = Math.min(...nums);
+    const maxEntry = Math.max(...nums);
+    return minEntry >= minOrder && maxEntry <= maxOrder;
+  };
+
+  const part2UsesContinuous = detectSectionUsesContinuous('II', part2);
+  const part3UsesContinuous = detectSectionUsesContinuous('III', part3);
 
   const updates = new Map<string, Partial<ExamQuestion>>();
 
@@ -1112,13 +1365,21 @@ export function applyAnswerKeyToQuestions(
         target = part3[entry.questionNumber - 1];
       }
     } else {
-      // 'smart': Prefer explicit part match first, then global order if types match, then part index fallback
+      // 'smart': Prefer detected continuous-vs-per_part matching cleanly
       if (entry.part === 'I') {
-        target = part1[entry.questionNumber - 1] || questions.find((q) => q.order === entry.questionNumber && q.type === 'mcq');
+        target =
+          part1[entry.questionNumber - 1] ||
+          questions.find((q) => q.order === entry.questionNumber && q.type === 'mcq');
       } else if (entry.part === 'II') {
-        target = part2[entry.questionNumber - 1] || questions.find((q) => q.order === entry.questionNumber && q.type === 'true_false');
+        target = part2UsesContinuous
+          ? questions.find((q) => q.order === entry.questionNumber && q.type === 'true_false')
+          : part2[entry.questionNumber - 1] ||
+            questions.find((q) => q.order === entry.questionNumber && q.type === 'true_false');
       } else if (entry.part === 'III') {
-        target = part3[entry.questionNumber - 1] || questions.find((q) => q.order === entry.questionNumber && q.type === 'short_answer');
+        target = part3UsesContinuous
+          ? questions.find((q) => q.order === entry.questionNumber && q.type === 'short_answer')
+          : part3[entry.questionNumber - 1] ||
+            questions.find((q) => q.order === entry.questionNumber && q.type === 'short_answer');
       } else {
         const byOrder = questions.find((q) => q.order === entry.questionNumber);
         if (
@@ -1784,32 +2045,83 @@ export function parseLatexExamLocal(
 
 export interface ParsedBulkSolutionEntry {
   questionNumber: number;
+  part?: 'I' | 'II' | 'III' | 'TL';
   explanation: string;
 }
 
 /**
  * Parse a bulk LaTeX solutions block into per-question solutions.
  * Supports:
- * - "Câu 1: ..." / "Câu 1. ..." / "Bài 1: ..."
- * - "1. ..." / "1) ..." at line start
+ * - Optional PHẦN I / PHẦN II / PHẦN III / PHẦN TỰ LUẬN section headers
+ * - "Câu 1: ..." / "Lời giải Câu 1: ..." / "HD Câu 1: ..." / "Bài 1: ..."
+ * - "1. ..." / "1) ..." at line start (when Câu/Bài headers are absent)
  * - Repeated "\loigiai{...}" blocks (mapped 1 -> N)
  */
 export function parseBulkLatexSolutions(rawText: string): ParsedBulkSolutionEntry[] {
   const source = stripLatexComments(rawText.replace(/\r\n/g, '\n')).trim();
   if (!source) return [];
 
-  // Strategy 1: Explicit "Câu X:" / "Bài X:" / "1." headers at start of lines
-  const headerRegex = /(?:^|\n)\s*(?:\*{0,2})(?:(?:Câu|Bài)\s+(\d{1,3})|(\d{1,3})\s*[.:)])(?:\*{0,2})\s*(?:[.:)\-]\s*)?/gi;
-  const markers: Array<{ num: number; index: number; endIndex: number }> = [];
+  const partMarkers: Array<{ index: number; part: 'I' | 'II' | 'III' | 'TL' }> = [];
+  const partRegex = /(?:^|\n)\s*(?:PHẦN|Phần)\s+(IV|I{1,3}|[1-4]|TỰ\s+LUẬN)\b[^\n]*/gi;
+  let pm: RegExpExecArray | null;
+  while ((pm = partRegex.exec(source)) !== null) {
+    const tok = (pm[1] || '').toUpperCase();
+    const mapped: 'I' | 'II' | 'III' | 'TL' =
+      tok === 'I' || tok === '1'
+        ? 'I'
+        : tok === 'II' || tok === '2'
+          ? 'II'
+          : tok === 'III' || tok === '3'
+            ? 'III'
+            : 'TL';
+    partMarkers.push({ index: pm.index, part: mapped });
+  }
+
+  // Prefer explicit Câu/Bài headers first so numbered sub-steps like "1. Trường hợp 1" inside a solution don't break it
+  const explicitCauRegex =
+    /(?:^|\n)\s*(?:\*{0,2})(?:(?:Lời\s*giải|Hướng\s*dẫn(?:\s*giải)?|Giải|HD)\s+)?(?:Câu|Bài)\s+(\d{1,3})(?:\*{0,2})\s*(?:[.:)\-]\s*)?/gi;
+  const fallbackNumRegex =
+    /(?:^|\n)\s*(?:\*{0,2})(\d{1,3})\s*[.:)](?:\*{0,2})\s*(?:[.:)\-]\s*)?/g;
+
+  const markers: Array<{
+    num: number;
+    part?: 'I' | 'II' | 'III' | 'TL';
+    index: number;
+    endIndex: number;
+  }> = [];
+
+  const resolvePartAt = (idx: number): 'I' | 'II' | 'III' | 'TL' | undefined => {
+    let found: 'I' | 'II' | 'III' | 'TL' | undefined;
+    for (const m of partMarkers) {
+      if (m.index <= idx) found = m.part;
+    }
+    return found;
+  };
+
   let m: RegExpExecArray | null;
-  while ((m = headerRegex.exec(source)) !== null) {
-    const num = Number(m[1] || m[2]);
+  while ((m = explicitCauRegex.exec(source)) !== null) {
+    const num = Number(m[1]);
     if (num >= 1 && num <= 200) {
       markers.push({
         num,
+        part: resolvePartAt(m.index),
         index: m.index,
         endIndex: m.index + m[0].length,
       });
+    }
+  }
+
+  if (markers.length === 0) {
+    while ((m = fallbackNumRegex.exec(source)) !== null) {
+      const num = Number(m[1]);
+      if (num >= 1 && num <= 200) {
+        markers.push({
+          num,
+          part: resolvePartAt(m.index),
+          index: m.index,
+          endIndex: m.index + m[0].length,
+        });
+      }
     }
   }
 
@@ -1818,7 +2130,10 @@ export function parseBulkLatexSolutions(rawText: string): ParsedBulkSolutionEntr
     for (let i = 0; i < markers.length; i++) {
       const cur = markers[i];
       const nextStart = i + 1 < markers.length ? markers[i + 1].index : source.length;
-      let chunk = source.slice(cur.endIndex, nextStart).trim();
+      let chunk = source
+        .slice(cur.endIndex, nextStart)
+        .replace(/(?:^|\n)\s*(?:PHẦN|Phần)\s+(?:IV|I{1,3}|[1-4]|TỰ\s+LUẬN)[^\n]*/gi, '')
+        .trim();
       const lg = extractCommandArgs(chunk, ['loigiai'], 1);
       if (lg) {
         chunk = lg.args[0].trim();
@@ -1829,7 +2144,11 @@ export function parseBulkLatexSolutions(rawText: string): ParsedBulkSolutionEntr
           .replace(/\\includegraphics(?:\[[^\]]*\])?\{[^}]*\}/gi, ''),
       );
       if (cleaned) {
-        entries.push({ questionNumber: cur.num, explanation: cleaned });
+        entries.push({
+          questionNumber: cur.num,
+          part: cur.part,
+          explanation: cleaned,
+        });
       }
     }
     if (entries.length > 0) return entries;
@@ -1855,7 +2174,11 @@ export function parseBulkLatexSolutions(rawText: string): ParsedBulkSolutionEntr
         .replace(/\\includegraphics(?:\[[^\]]*\])?\{[^}]*\}/gi, ''),
     );
     if (cleaned) {
-      seqEntries.push({ questionNumber: seqNum++, explanation: cleaned });
+      seqEntries.push({
+        questionNumber: seqNum++,
+        part: resolvePartAt(idx),
+        explanation: cleaned,
+      });
     }
     cursor = read.endIndex;
   }
