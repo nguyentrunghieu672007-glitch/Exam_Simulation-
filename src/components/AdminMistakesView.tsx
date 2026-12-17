@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   BarChart3,
   BookOpen,
+  Check,
   CheckCircle2,
   Clock,
   Eye,
@@ -18,6 +19,7 @@ import { formatFirestoreUiError } from '../firebase';
 import {
   backfillHistoricalStudentMistakes,
   fetchAdminStudentMistakesOverview,
+  saveAdminStudentMistakesForSubmission,
   type BackfillMistakesSummary,
 } from '../services/firestoreService';
 import type {
@@ -88,6 +90,8 @@ export const AdminMistakesView: React.FC<AdminMistakesViewProps> = ({
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
   const [detailFilter, setDetailFilter] = useState<DetailTabFilter>('wrong');
   const [expandedExplanations, setExpandedExplanations] = useState<Set<string>>(new Set());
+  const [manualWrongIds, setManualWrongIds] = useState<string[]>([]);
+  const [savingManualMistakes, setSavingManualMistakes] = useState(false);
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
@@ -272,18 +276,8 @@ export const AdminMistakesView: React.FC<AdminMistakesViewProps> = ({
     );
   }, [filteredRecords]);
 
-  // Build full questions + grading when user switches selectedRecord detail tab to 'all'
-  const fullQuestionInspection = useMemo(() => {
-    if (!selectedRecord || !selectedRecord.rawAnswersSummary) return null;
-    let parsedAnswers: StudentAnswersMap | null = null;
-    try {
-      const p = JSON.parse(selectedRecord.rawAnswersSummary) as StudentAnswersMap;
-      if (p && typeof p === 'object') parsedAnswers = p;
-    } catch {
-      return null;
-    }
-    if (!parsedAnswers) return null;
-
+  const selectedRecordQuestions = useMemo(() => {
+    if (!selectedRecord) return [];
     let questions: ExamQuestion[] = [];
     if (selectedRecord.source === 'classroom' && selectedRecord.classId && selectedRecord.assignmentId) {
       questions =
@@ -295,22 +289,79 @@ export const AdminMistakesView: React.FC<AdminMistakesViewProps> = ({
     if (questions.length === 0) {
       questions = questionsCache[`exam:${selectedRecord.examId}`] || [];
     }
-    if (questions.length === 0) return null;
+    if (questions.length === 0) {
+      const norm = (s: string) =>
+        s.trim().replace(/\s+/g, ' ').replace(/\s*-\s*/g, '-').toLowerCase();
+      const target = norm(selectedRecord.examTitle);
+      const matched = exams.find((e) => norm(e.title) === target);
+      if (matched) {
+        questions = questionsCache[`exam:${matched.id}`] || [];
+      }
+    }
+    return questions;
+  }, [selectedRecord, questionsCache, exams]);
+
+  useEffect(() => {
+    setManualWrongIds([]);
+  }, [selectedRecord?.id]);
+
+  // Build full questions + grading when user switches selectedRecord detail tab to 'all'
+  const fullQuestionInspection = useMemo(() => {
+    if (!selectedRecord || !selectedRecord.rawAnswersSummary) return null;
+    let parsedAnswers: StudentAnswersMap | null = null;
+    try {
+      const p = JSON.parse(selectedRecord.rawAnswersSummary) as StudentAnswersMap;
+      if (p && typeof p === 'object') parsedAnswers = p;
+    } catch {
+      return null;
+    }
+    if (!parsedAnswers || selectedRecordQuestions.length === 0) return null;
 
     const normalizedAnswers: StudentAnswersMap = { ...parsedAnswers };
-    for (const q of questions) {
+    for (const q of selectedRecordQuestions) {
       if (!normalizedAnswers[q.id] && parsedAnswers[`q_${q.order}`]) {
         normalizedAnswers[q.id] = parsedAnswers[`q_${q.order}`];
       }
     }
 
     const grading = gradeExam(
-      questions,
+      selectedRecordQuestions,
       normalizedAnswers,
-      resolveExamFormat(undefined, questions),
+      resolveExamFormat(undefined, selectedRecordQuestions),
     );
-    return { questions, normalizedAnswers, grading };
-  }, [selectedRecord, questionsCache]);
+    return { questions: selectedRecordQuestions, normalizedAnswers, grading };
+  }, [selectedRecord, selectedRecordQuestions]);
+
+  const handleToggleManualWrongId = (qId: string) => {
+    setManualWrongIds((prev) =>
+      prev.includes(qId) ? prev.filter((id) => id !== qId) : [...prev, qId],
+    );
+  };
+
+  const handleSaveManualWrongForRecord = async () => {
+    if (!selectedRecord || selectedRecordQuestions.length === 0) return;
+    setSavingManualMistakes(true);
+    try {
+      await saveAdminStudentMistakesForSubmission({
+        adminUser: user,
+        studentUid: selectedRecord.studentUid,
+        examId: selectedRecord.assignmentId || selectedRecord.examId,
+        sourceExamId: selectedRecord.sourceExamId,
+        examTitle: selectedRecord.examTitle,
+        subject: selectedRecord.subject,
+        questions: selectedRecordQuestions,
+        selectedWrongIds: manualWrongIds,
+      });
+      onNotify(
+        `Đã lưu ${manualWrongIds.length} câu sai cho học sinh ${selectedRecord.studentName}.`,
+      );
+      await loadOverview();
+    } catch (err) {
+      onNotify(formatFirestoreUiError(err, 'Không thể lưu câu sai cho học sinh.'));
+    } finally {
+      setSavingManualMistakes(false);
+    }
+  };
 
   const toggleExplanation = (key: string) => {
     setExpandedExplanations((prev) => {
@@ -691,15 +742,89 @@ export const AdminMistakesView: React.FC<AdminMistakesViewProps> = ({
                   {detailFilter === 'wrong' ? (
                     selectedRecord.wrongDetails.length === 0 ? (
                       selectedRecord.missingQuestionsReason === 'no_answers_summary' ? (
-                        <div className="p-5 rounded-xl border border-amber-200 bg-amber-50 text-sm text-amber-900 space-y-1.5">
-                          <div className="font-semibold flex items-center gap-2">
-                            <FileWarning className="w-4 h-4" />
-                            Bài làm cũ chỉ lưu bảng điểm tổng hợp
+                        selectedRecordQuestions.length > 0 ? (
+                          <div className="space-y-4">
+                            <div className="p-4 rounded-xl border border-amber-200 bg-amber-50 text-xs sm:text-sm text-amber-950 space-y-2">
+                              <div className="font-semibold flex items-center gap-2">
+                                <FileWarning className="w-4 h-4 shrink-0" />
+                                Bài làm cũ chỉ lưu bảng điểm tổng hợp ({selectedRecord.correctCount}/{selectedRecord.totalCount} câu đúng)
+                              </div>
+                              <p className="text-xs leading-relaxed">
+                                Trước đây hệ thống chưa ghi lựa chọn A/B/C/D cho lần nộp này. Thầy/cô có thể đánh dấu nhanh các câu học sinh làm sai ở danh sách đề bên dưới để lưu lại vĩnh viễn.
+                              </p>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5">
+                              <span className="text-xs font-semibold text-slate-700">
+                                Đã chọn:{' '}
+                                <strong className="text-red-700 tabular-nums">
+                                  {manualWrongIds.length}
+                                </strong>{' '}
+                                câu sai
+                              </span>
+                              <button
+                                type="button"
+                                disabled={savingManualMistakes || manualWrongIds.length === 0}
+                                onClick={handleSaveManualWrongForRecord}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700 disabled:opacity-50"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                {savingManualMistakes
+                                  ? 'Đang lưu...'
+                                  : `Lưu ${manualWrongIds.length} câu sai cho học sinh`}
+                              </button>
+                            </div>
+
+                            <div className="space-y-3">
+                              {selectedRecordQuestions
+                                .filter((q) => q.type !== 'essay' && q.part !== 'TL')
+                                .map((q) => {
+                                  const isMarked = manualWrongIds.includes(q.id);
+                                  return (
+                                    <div
+                                      key={q.id}
+                                      className={`p-4 rounded-xl border space-y-2.5 ${
+                                        isMarked
+                                          ? 'border-red-300 bg-red-50/30'
+                                          : 'border-slate-200 bg-white'
+                                      }`}
+                                    >
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="font-display font-bold text-sm text-slate-900">
+                                          Câu {q.order} (Phần {q.part})
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleToggleManualWrongId(q.id)}
+                                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold border transition-colors ${
+                                            isMarked
+                                              ? 'bg-red-600 border-red-600 text-white'
+                                              : 'bg-white border-slate-300 text-slate-700 hover:border-red-400 hover:text-red-700'
+                                          }`}
+                                        >
+                                          <XCircle className="w-3.5 h-3.5" />
+                                          {isMarked ? 'Đã đánh dấu sai' : 'Đánh dấu làm sai'}
+                                        </button>
+                                      </div>
+                                      <div className="text-sm text-slate-900 leading-relaxed">
+                                        <MathText text={q.stem} />
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                            </div>
                           </div>
-                          <p className="text-xs leading-relaxed">
-                            Lần thi này được nộp trước thời điểm hệ thống lưu đáp án từng câu của học sinh và cũng không có câu sai nào được lưu trong Sổ câu sai của học sinh đó. Các bài làm mới và các bài đã lưu đáp án chi tiết đều xem được đầy đủ từng câu.
-                          </p>
-                        </div>
+                        ) : (
+                          <div className="p-5 rounded-xl border border-amber-200 bg-amber-50 text-sm text-amber-900 space-y-1.5">
+                            <div className="font-semibold flex items-center gap-2">
+                              <FileWarning className="w-4 h-4" />
+                              Bài làm cũ chỉ lưu bảng điểm tổng hợp
+                            </div>
+                            <p className="text-xs leading-relaxed">
+                              Lần thi này được nộp trước thời điểm hệ thống lưu đáp án từng câu của học sinh và không tìm thấy bộ câu hỏi gốc của đề. Các bài làm mới và các bài đã lưu đáp án chi tiết đều xem được đầy đủ từng câu.
+                            </p>
+                          </div>
+                        )
                       ) : selectedRecord.missingQuestionsReason === 'exam_not_found' ? (
                         <div className="p-5 rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-700">
                           Không tìm thấy danh sách câu hỏi gốc của đề thi này (có thể đề thi đã bị xóa khỏi Kho đề).

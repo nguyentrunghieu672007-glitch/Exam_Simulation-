@@ -40,12 +40,15 @@ import {
   fetchStudentClassWorkspace,
   fetchStudentEnrolledClasses,
   fetchStudentJoinRequests,
+  fetchStudentSubmissionFallbackContext,
   fetchTeacherClassrooms,
   rejectJoinRequest,
   removeClassAssignment,
   removeClassMember,
   requestJoinClassByCode,
   revokePendingInvite,
+  saveAdminStudentMistakesForSubmission,
+  type SubmissionFallbackContext,
   updateClassAssignmentExplanationVisibility,
   updateClassAssignmentScoreVisibility,
 } from '../services/firestoreService';
@@ -61,6 +64,7 @@ import type {
   ExamQuestion,
   StudentAnswersMap,
   StudentEnrolledClass,
+  WrongQuestionRecord,
 } from '../types/exam';
 import {
   formatExamStructureSummary,
@@ -126,9 +130,15 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
   const [inspectedQuestionsCache, setInspectedQuestionsCache] = useState<
     Record<string, ExamQuestion[]>
   >({});
+  const [inspectFallbackCache, setInspectFallbackCache] = useState<
+    Record<string, SubmissionFallbackContext>
+  >({});
   const [loadingInspectQuestions, setLoadingInspectQuestions] = useState(false);
   const [inspectLoadError, setInspectLoadError] = useState<string | null>(null);
   const [inspectFilter, setInspectFilter] = useState<'all' | 'wrong' | 'correct'>('all');
+  const [editingLegacyMistakes, setEditingLegacyMistakes] = useState(false);
+  const [manualWrongIds, setManualWrongIds] = useState<string[]>([]);
+  const [savingManualMistakes, setSavingManualMistakes] = useState(false);
 
   // Student state
   const [enrolledClasses, setEnrolledClasses] = useState<StudentEnrolledClass[]>([]);
@@ -962,6 +972,13 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
     }
   };
 
+  const normalizeTitleKey = (s?: string) =>
+    (s || '')
+      .trim()
+      .replace(/\s+/g, ' ')
+      .replace(/\s*-\s*/g, '-')
+      .toLowerCase();
+
   const handleInspectSubmission = async (
     sub: ClassSubmission,
     initialFilter: 'all' | 'wrong' | 'correct' = 'all',
@@ -969,42 +986,159 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
     setInspectingSubmission(sub);
     setInspectFilter(initialFilter);
     setInspectLoadError(null);
+    setEditingLegacyMistakes(false);
 
-    if (inspectedQuestionsCache[sub.assignmentId]) {
+    const cachedQuestions = inspectedQuestionsCache[sub.assignmentId];
+    const cachedFallback = inspectFallbackCache[sub.id];
+    if (cachedQuestions && (sub.answersSummary || cachedFallback)) {
+      if (cachedFallback && cachedQuestions.length > 0) {
+        const orders = new Set(cachedFallback.wrongBankMatches.map((w) => w.questionOrder));
+        setManualWrongIds(cachedQuestions.filter((q) => orders.has(q.order)).map((q) => q.id));
+      } else {
+        setManualWrongIds([]);
+      }
       return;
     }
 
     setLoadingInspectQuestions(true);
     try {
       const matchedAsg = rosterAssignments.find((a) => a.id === sub.assignmentId);
-      const targetExam: Exam = matchedAsg
-        ? { ...matchedAsg, classId: sub.classId, assignmentId: matchedAsg.id }
-        : {
-            id: sub.assignmentId,
-            classId: sub.classId,
-            assignmentId: sub.assignmentId,
-            title: sub.examTitle,
-            subject: sub.subject,
-            grade: selectedClassroom?.grade || '12',
-            durationMinutes: 90,
-            status: 'published',
-            totalQuestions: sub.totalCount,
-            part1Count: 0,
-            part2Count: 0,
-            part3Count: 0,
-            authorId: user.uid,
+
+      const loadQuestionsWithFallback = async (): Promise<ExamQuestion[]> => {
+        if (cachedQuestions && cachedQuestions.length > 0) return cachedQuestions;
+
+        const targetExam: Exam = matchedAsg
+          ? { ...matchedAsg, classId: sub.classId, assignmentId: matchedAsg.id }
+          : {
+              id: sub.assignmentId,
+              classId: sub.classId,
+              assignmentId: sub.assignmentId,
+              title: sub.examTitle,
+              subject: sub.subject,
+              grade: selectedClassroom?.grade || '12',
+              durationMinutes: 90,
+              status: 'published',
+              totalQuestions: sub.totalCount,
+              part1Count: 0,
+              part2Count: 0,
+              part3Count: 0,
+              authorId: user.uid,
+            };
+
+        let loaded = await fetchExamQuestions(targetExam, user.uid).catch(() => []);
+        if (loaded.length === 0 && matchedAsg?.sourceExamId) {
+          const sourceFromList = availableExams.find((e) => e.id === matchedAsg.sourceExamId);
+          const sourceCandidate: Exam = sourceFromList || {
+            ...targetExam,
+            id: matchedAsg.sourceExamId,
+            classId: undefined,
+            assignmentId: undefined,
           };
-      const loaded = await fetchExamQuestions(targetExam, user.uid);
+          loaded = await fetchExamQuestions(sourceCandidate, user.uid).catch(() => []);
+        }
+        if (loaded.length === 0) {
+          const titleKey = normalizeTitleKey(sub.examTitle);
+          const titleMatched = availableExams.find((e) => normalizeTitleKey(e.title) === titleKey);
+          if (titleMatched) {
+            loaded = await fetchExamQuestions(titleMatched, user.uid).catch(() => []);
+          }
+        }
+        return loaded;
+      };
+
+      const loadFallbackContext = async (): Promise<SubmissionFallbackContext | null> => {
+        if (sub.answersSummary) return null;
+        if (cachedFallback) return cachedFallback;
+        return fetchStudentSubmissionFallbackContext({
+          adminUser: user,
+          studentUid: sub.studentUid,
+          assignmentId: sub.assignmentId,
+          sourceExamId: matchedAsg?.sourceExamId,
+          examTitle: sub.examTitle,
+          score: sub.score,
+          createdAt: sub.createdAt,
+        });
+      };
+
+      const [loadedQuestions, fallbackCtx] = await Promise.all([
+        loadQuestionsWithFallback(),
+        loadFallbackContext(),
+      ]);
+
       setInspectedQuestionsCache((prev) => ({
         ...prev,
-        [sub.assignmentId]: loaded,
+        [sub.assignmentId]: loadedQuestions,
       }));
+      if (fallbackCtx) {
+        setInspectFallbackCache((prev) => ({
+          ...prev,
+          [sub.id]: fallbackCtx,
+        }));
+        const orders = new Set(fallbackCtx.wrongBankMatches.map((w) => w.questionOrder));
+        setManualWrongIds(loadedQuestions.filter((q) => orders.has(q.order)).map((q) => q.id));
+      } else {
+        setManualWrongIds([]);
+      }
     } catch (err) {
       setInspectLoadError(
         formatFirestoreUiError(err, 'Không thể tải danh sách câu hỏi của bài nộp này.'),
       );
     } finally {
       setLoadingInspectQuestions(false);
+    }
+  };
+
+  const handleToggleManualWrongId = (questionId: string) => {
+    setManualWrongIds((prev) =>
+      prev.includes(questionId) ? prev.filter((id) => id !== questionId) : [...prev, questionId],
+    );
+  };
+
+  const handleSaveManualWrongQuestions = async () => {
+    if (!inspectingSubmission) return;
+    const questions = inspectedQuestionsCache[inspectingSubmission.assignmentId] || [];
+    if (questions.length === 0) return;
+
+    const matchedAsg = rosterAssignments.find((a) => a.id === inspectingSubmission.assignmentId);
+    const existingWrong = inspectFallbackCache[inspectingSubmission.id]?.wrongBankMatches || [];
+
+    setSavingManualMistakes(true);
+    try {
+      await saveAdminStudentMistakesForSubmission({
+        adminUser: user,
+        studentUid: inspectingSubmission.studentUid,
+        examId: inspectingSubmission.assignmentId,
+        sourceExamId: matchedAsg?.sourceExamId,
+        examTitle: inspectingSubmission.examTitle,
+        subject: inspectingSubmission.subject,
+        questions,
+        selectedWrongIds: manualWrongIds,
+        existingWrongMatches: existingWrong,
+      });
+
+      const refreshed = await fetchStudentSubmissionFallbackContext({
+        adminUser: user,
+        studentUid: inspectingSubmission.studentUid,
+        assignmentId: inspectingSubmission.assignmentId,
+        sourceExamId: matchedAsg?.sourceExamId,
+        examTitle: inspectingSubmission.examTitle,
+        score: inspectingSubmission.score,
+        createdAt: inspectingSubmission.createdAt,
+      });
+
+      setInspectFallbackCache((prev) => ({
+        ...prev,
+        [inspectingSubmission.id]: refreshed,
+      }));
+      setEditingLegacyMistakes(false);
+      setInspectFilter('wrong');
+      onNotify(
+        `Đã lưu ${manualWrongIds.length} câu sai cho học sinh ${inspectingSubmission.studentName}.`,
+      );
+    } catch (err) {
+      onNotify(formatFirestoreUiError(err, 'Không thể lưu danh sách câu sai cho học sinh.'));
+    } finally {
+      setSavingManualMistakes(false);
     }
   };
 
@@ -1906,31 +2040,10 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
             {/* Modal Body */}
             <div className="p-5 overflow-y-auto flex-1 space-y-4">
               {(() => {
-                let parsedAnswers: StudentAnswersMap = {};
-                let hasDetailedAnswers = false;
-                if (inspectingSubmission.answersSummary) {
-                  try {
-                    parsedAnswers = JSON.parse(
-                      inspectingSubmission.answersSummary,
-                    ) as StudentAnswersMap;
-                    hasDetailedAnswers = true;
-                  } catch {
-                    hasDetailedAnswers = false;
-                  }
-                }
-
-                if (!hasDetailedAnswers) {
-                  return (
-                    <div className="p-6 rounded-xl border border-amber-200 bg-amber-50 text-sm text-amber-900">
-                      Bài nộp này được ghi nhận trước khi hệ thống lưu chi tiết đáp án từng câu nên không có dữ liệu lựa chọn chi tiết của học sinh. Các bài nộp mới từ bây giờ sẽ lưu đầy đủ để thầy/cô kiểm tra từng câu đúng/sai.
-                    </div>
-                  );
-                }
-
                 if (loadingInspectQuestions) {
                   return (
                     <div className="py-12 text-center text-sm text-slate-500">
-                      Đang tải danh sách câu hỏi và đối chiếu đáp án...
+                      Đang tải danh sách câu hỏi và đối chiếu lịch sử câu sai của học sinh...
                     </div>
                   );
                 }
@@ -1943,73 +2056,104 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                   );
                 }
 
-                const questions = inspectedQuestionsCache[inspectingSubmission.assignmentId] || [];
-                if (questions.length === 0) {
-                  return (
-                    <div className="p-6 rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-600 text-center">
-                      Không tìm thấy câu hỏi của đề thi này (có thể đề thi đã bị gỡ khỏi lớp học).
-                    </div>
-                  );
+                const fallbackCtx = inspectFallbackCache[inspectingSubmission.id];
+                const rawAnswersSummary =
+                  inspectingSubmission.answersSummary || fallbackCtx?.recoveredAnswersSummary;
+                let parsedAnswers: StudentAnswersMap = {};
+                let hasDetailedAnswers = false;
+                if (rawAnswersSummary) {
+                  try {
+                    const parsed = JSON.parse(rawAnswersSummary) as StudentAnswersMap;
+                    if (parsed && typeof parsed === 'object') {
+                      parsedAnswers = parsed;
+                      hasDetailedAnswers = true;
+                    }
+                  } catch {
+                    hasDetailedAnswers = false;
+                  }
                 }
 
-                const matchedAsg = rosterAssignments.find(
-                  (a) => a.id === inspectingSubmission.assignmentId,
-                );
-                const grading = gradeExam(
-                  questions,
-                  parsedAnswers,
-                  resolveExamFormat(matchedAsg, questions),
-                );
-                const objectiveTotal = Math.max(0, questions.length - (grading.essayCount || 0));
-                const visibleQuestions = questions.filter((q) => {
-                  const res = grading.perQuestion[q.id];
-                  if (inspectFilter === 'wrong') return res?.type !== 'essay' && !res?.isCorrect;
-                  if (inspectFilter === 'correct') return Boolean(res?.isCorrect);
-                  return true;
-                });
+                const questions = inspectedQuestionsCache[inspectingSubmission.assignmentId] || [];
+                const wrongBankMatches: WrongQuestionRecord[] =
+                  fallbackCtx?.wrongBankMatches || [];
+                const wrongByOrder = new Map<number, WrongQuestionRecord>();
+                for (const wq of wrongBankMatches) {
+                  wrongByOrder.set(wq.questionOrder, wq);
+                }
 
-                return (
-                  <div className="space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-                        {(
-                          [
-                            { id: 'all', label: `Tất cả (${questions.length})` },
-                            {
-                              id: 'wrong',
-                              label: `Câu sai / Chưa trọn điểm (${Math.max(0, objectiveTotal - grading.correctCount)})`,
-                            },
-                            { id: 'correct', label: `Câu đúng (${grading.correctCount})` },
-                          ] as const
-                        ).map((tab) => (
-                          <button
-                            key={tab.id}
-                            type="button"
-                            onClick={() => setInspectFilter(tab.id)}
-                            className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
-                              inspectFilter === tab.id
-                                ? 'bg-white text-slate-900 shadow-sm'
-                                : 'text-slate-600 hover:text-slate-900'
-                            }`}
-                          >
-                            {tab.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
+                // Case A: Full per-question answers available (direct or cross-hydrated from attempts)
+                if (hasDetailedAnswers && questions.length > 0) {
+                  const normalizedAnswers: StudentAnswersMap = { ...parsedAnswers };
+                  for (const q of questions) {
+                    if (!normalizedAnswers[q.id] && parsedAnswers[`q_${q.order}`]) {
+                      normalizedAnswers[q.id] = parsedAnswers[`q_${q.order}`];
+                    }
+                  }
 
-                    {visibleQuestions.length === 0 ? (
-                      <div className="py-8 text-center text-sm text-slate-500 border border-dashed border-slate-200 rounded-xl">
-                        Không có câu nào trong bộ lọc này.
+                  const matchedAsg = rosterAssignments.find(
+                    (a) => a.id === inspectingSubmission.assignmentId,
+                  );
+                  const grading = gradeExam(
+                    questions,
+                    normalizedAnswers,
+                    resolveExamFormat(matchedAsg, questions),
+                  );
+                  const objectiveTotal = Math.max(0, questions.length - (grading.essayCount || 0));
+                  const visibleQuestions = questions.filter((q) => {
+                    const res = grading.perQuestion[q.id];
+                    if (inspectFilter === 'wrong') return res?.type !== 'essay' && !res?.isCorrect;
+                    if (inspectFilter === 'correct') return Boolean(res?.isCorrect);
+                    return true;
+                  });
+
+                  return (
+                    <div className="space-y-4">
+                      {!inspectingSubmission.answersSummary && fallbackCtx?.recoveredAnswersSummary && (
+                        <div className="px-4 py-2.5 rounded-lg border border-blue-200 bg-blue-50 text-xs text-blue-900">
+                          Đã tự động khôi phục chi tiết lựa chọn từng câu từ lịch sử làm bài của học sinh.
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                          {(
+                            [
+                              { id: 'all', label: `Tất cả (${questions.length})` },
+                              {
+                                id: 'wrong',
+                                label: `Câu sai / Chưa trọn điểm (${Math.max(0, objectiveTotal - grading.correctCount)})`,
+                              },
+                              { id: 'correct', label: `Câu đúng (${grading.correctCount})` },
+                            ] as const
+                          ).map((tab) => (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              onClick={() => setInspectFilter(tab.id)}
+                              className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                                inspectFilter === tab.id
+                                  ? 'bg-white text-slate-900 shadow-sm'
+                                  : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              {tab.label}
+                            </button>
+                          ))}
+                        </div>
                       </div>
-                    ) : (
-                      <div className="space-y-4">
-                        {visibleQuestions.map((q) => {
-                          const res = grading.perQuestion[q.id];
-                          const ans = parsedAnswers[q.id] || {};
-                          const isEssay = q.type === 'essay' || q.part === 'TL';
-                          const isFullCorrect = Boolean(res?.isCorrect);
-                          const isPartial = !isFullCorrect && (res?.earnedPoints ?? 0) > 0;
+
+                      {visibleQuestions.length === 0 ? (
+                        <div className="py-8 text-center text-sm text-slate-500 border border-dashed border-slate-200 rounded-xl">
+                          Không có câu nào trong bộ lọc này.
+                        </div>
+                      ) : (
+                        <div className="space-y-4">
+                          {visibleQuestions.map((q) => {
+                            const res = grading.perQuestion[q.id];
+                            const ans = normalizedAnswers[q.id] || {};
+                            const isEssay = q.type === 'essay' || q.part === 'TL';
+                            const isFullCorrect = Boolean(res?.isCorrect);
+                            const isPartial = !isFullCorrect && (res?.earnedPoints ?? 0) > 0;
 
                           return (
                             <div
@@ -2239,6 +2383,378 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                         })}
                       </div>
                     )}
+                  </div>
+                );
+                }
+
+                // Case B: Original exam questions were removed, but wrongQuestions bank still has missed questions
+                if (questions.length === 0 && wrongBankMatches.length > 0) {
+                  return (
+                    <div className="space-y-4">
+                      <div className="px-4 py-3 rounded-xl border border-amber-200 bg-amber-50 text-xs sm:text-sm text-amber-900">
+                        Đã khôi phục <strong>{wrongBankMatches.length}</strong> câu sai từ Sổ câu sai của học sinh (bài làm cũ).
+                      </div>
+                      {wrongBankMatches.map((wq) => (
+                        <div
+                          key={wq.id}
+                          className="p-4 sm:p-5 rounded-xl border border-red-200 bg-red-50/25 space-y-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/70">
+                            <span className="font-display font-bold text-sm text-slate-900">
+                              Câu {wq.questionOrder}
+                            </span>
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-semibold bg-red-100 text-red-800">
+                              <XCircle className="w-3.5 h-3.5" />
+                              {wq.studentAnswer || 'Làm sai'}
+                            </span>
+                          </div>
+                          <div className="text-sm text-slate-900 leading-relaxed">
+                            <MathText text={wq.stem} />
+                          </div>
+                          {wq.imageUrl && (
+                            <img
+                              src={wq.imageUrl}
+                              alt={`Hình câu ${wq.questionOrder}`}
+                              referrerPolicy="no-referrer"
+                              className="max-h-56 w-auto rounded-lg border border-slate-200 object-contain"
+                            />
+                          )}
+                          {wq.type === 'mcq' && wq.options?.length > 0 && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              {wq.options.map((opt) => (
+                                <div
+                                  key={opt.key}
+                                  className={`px-3 py-2 rounded-lg border text-xs sm:text-sm flex items-start gap-2 ${
+                                    wq.correctOption === opt.key
+                                      ? 'border-emerald-500 bg-emerald-50 text-emerald-950 font-medium'
+                                      : 'border-slate-200 bg-white text-slate-700'
+                                  }`}
+                                >
+                                  <span className="font-mono-code font-bold shrink-0">{opt.key}.</span>
+                                  <span className="flex-1 min-w-0">
+                                    <MathText text={opt.text} />
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          {(wq.explanation?.trim() || wq.explanationImageUrl) && (
+                            <div className="p-3 rounded-lg bg-blue-50/70 border border-blue-100 text-xs sm:text-sm text-slate-800 space-y-2">
+                              <div className="font-semibold text-blue-900 flex items-center gap-1.5">
+                                <BookOpen className="w-3.5 h-3.5" />
+                                Lời giải tham khảo
+                              </div>
+                              {wq.explanation?.trim() && <MathText text={wq.explanation} />}
+                              {wq.explanationImageUrl && (
+                                <img
+                                  src={wq.explanationImageUrl}
+                                  alt={`Ảnh lời giải Câu ${wq.questionOrder}`}
+                                  referrerPolicy="no-referrer"
+                                  className="max-h-56 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
+                                />
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  );
+                }
+
+                // Case C: No questions and no wrongBankMatches
+                if (questions.length === 0) {
+                  return (
+                    <div className="p-6 rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-600 text-center">
+                      Không tìm thấy câu hỏi của đề thi này (có thể đề thi đã bị gỡ khỏi lớp học).
+                    </div>
+                  );
+                }
+
+                // Case D: Questions exist, legacy submission without per-question answersSummary
+                const isZeroScoreFullMiss =
+                  inspectingSubmission.score === 0 && inspectingSubmission.correctCount === 0;
+                const objectiveQuestions = questions.filter(
+                  (q) => q.type !== 'essay' && q.part !== 'TL',
+                );
+                const hasRecordedWrongBank = wrongBankMatches.length > 0;
+                const isSelectingLegacy =
+                  editingLegacyMistakes || (!hasRecordedWrongBank && !isZeroScoreFullMiss);
+
+                const effectiveWrongOrders = new Set<number>();
+                if (hasRecordedWrongBank) {
+                  wrongBankMatches.forEach((w) => effectiveWrongOrders.add(w.questionOrder));
+                } else if (isZeroScoreFullMiss) {
+                  objectiveQuestions.forEach((q) => effectiveWrongOrders.add(q.order));
+                }
+
+                const inferredWrongCount = effectiveWrongOrders.size;
+                const displayQuestions =
+                  isSelectingLegacy || inspectFilter === 'all'
+                    ? questions
+                    : questions.filter((q) => effectiveWrongOrders.has(q.order));
+
+                return (
+                  <div className="space-y-4">
+                    {isZeroScoreFullMiss && !hasRecordedWrongBank && (
+                      <div className="p-4 rounded-xl border border-red-200 bg-red-50/70 text-xs sm:text-sm text-red-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <span>
+                          Bài nộp đạt <strong>0/{inspectingSubmission.maxScore}</strong> (0 câu đúng): tất cả{' '}
+                          <strong>{objectiveQuestions.length}</strong> câu trắc nghiệm đều được hiển thị là sai / bỏ trống.
+                        </span>
+                      </div>
+                    )}
+
+                    {hasRecordedWrongBank && !editingLegacyMistakes && (
+                      <div className="p-4 rounded-xl border border-blue-200 bg-blue-50/80 text-xs sm:text-sm text-blue-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <span>
+                          Đã khôi phục <strong>{wrongBankMatches.length}</strong> câu sai đã lưu của học sinh cho bài này.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setEditingLegacyMistakes(true)}
+                          className="px-3 py-1.5 rounded-lg bg-white border border-blue-300 text-blue-800 text-xs font-semibold hover:bg-blue-100 shrink-0"
+                        >
+                          Chỉnh sửa câu sai
+                        </button>
+                      </div>
+                    )}
+
+                    {!hasRecordedWrongBank && !isZeroScoreFullMiss && (
+                      <div className="p-4 rounded-xl border border-amber-200 bg-amber-50 text-xs sm:text-sm text-amber-950 space-y-2">
+                        <div className="font-semibold">
+                          Bài nộp ngày cũ chỉ lưu điểm tổng hợp ({inspectingSubmission.correctCount}/{inspectingSubmission.totalCount} câu đúng)
+                        </div>
+                        <p className="leading-relaxed">
+                          Trước đây hệ thống chưa lưu lại lựa chọn A/B/C/D cho lần nộp này và Sổ câu sai của học sinh cũng chưa ghi câu nào. Thầy/cô có thể xem toàn bộ đề ở dưới và đánh dấu nhanh các câu học sinh làm sai để lưu lại cho lần này.
+                        </p>
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      {!isSelectingLegacy ? (
+                        <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                          <button
+                            type="button"
+                            onClick={() => setInspectFilter('wrong')}
+                            className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                              inspectFilter === 'wrong'
+                                ? 'bg-white text-slate-900 shadow-sm'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            Câu sai ({inferredWrongCount})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setInspectFilter('all')}
+                            className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                              inspectFilter === 'all'
+                                ? 'bg-white text-slate-900 shadow-sm'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            Toàn bộ đề ({questions.length})
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="text-xs font-semibold text-slate-700">
+                          Đã đánh dấu sai:{' '}
+                          <span className="text-red-700 font-bold tabular-nums">
+                            {manualWrongIds.length}
+                          </span>{' '}
+                          / {objectiveQuestions.length} câu
+                        </div>
+                      )}
+
+                      {isSelectingLegacy && (
+                        <div className="flex items-center gap-2">
+                          {hasRecordedWrongBank && (
+                            <button
+                              type="button"
+                              onClick={() => setEditingLegacyMistakes(false)}
+                              className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50"
+                            >
+                              Hủy
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={savingManualMistakes}
+                            onClick={handleSaveManualWrongQuestions}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700 disabled:opacity-50"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            {savingManualMistakes
+                              ? 'Đang lưu...'
+                              : `Lưu ${manualWrongIds.length} câu sai cho học sinh`}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="space-y-4">
+                      {displayQuestions.map((q) => {
+                        const recordedWrong = wrongByOrder.get(q.order);
+                        const isEssay = q.type === 'essay' || q.part === 'TL';
+                        const isWrong = isSelectingLegacy
+                          ? manualWrongIds.includes(q.id)
+                          : effectiveWrongOrders.has(q.order);
+
+                        return (
+                          <div
+                            key={q.id}
+                            className={`p-4 sm:p-5 rounded-xl border space-y-3 ${
+                              isEssay
+                                ? 'border-blue-200 bg-blue-50/20'
+                                : isWrong
+                                  ? 'border-red-200 bg-red-50/25'
+                                  : 'border-slate-200 bg-white'
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                              <div className="flex items-center gap-2">
+                                <span className="font-display font-bold text-sm text-slate-900">
+                                  Câu {q.order}
+                                </span>
+                                <span className="text-xs text-slate-500">
+                                  {q.part === 'TL' ? 'Phần Tự luận' : `Phần ${q.part}`}
+                                </span>
+                              </div>
+
+                              <div className="flex items-center gap-2">
+                                {isSelectingLegacy && !isEssay ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleToggleManualWrongId(q.id)}
+                                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold border transition-colors ${
+                                      isWrong
+                                        ? 'bg-red-600 border-red-600 text-white'
+                                        : 'bg-white border-slate-300 text-slate-700 hover:border-red-400 hover:text-red-700'
+                                    }`}
+                                  >
+                                    <XCircle className="w-3.5 h-3.5" />
+                                    {isWrong ? 'Đã đánh dấu sai' : 'Đánh dấu làm sai'}
+                                  </button>
+                                ) : isEssay ? (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-semibold bg-blue-100 text-blue-800">
+                                    Tự luận
+                                  </span>
+                                ) : isWrong ? (
+                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-semibold bg-red-100 text-red-800">
+                                    <XCircle className="w-3.5 h-3.5" />
+                                    {recordedWrong?.studentAnswer ||
+                                      (isZeroScoreFullMiss
+                                        ? 'Bài 0 điểm — Sai / Bỏ trống'
+                                        : 'Làm sai')}
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-semibold bg-emerald-100 text-emerald-800">
+                                    <CheckCircle2 className="w-3.5 h-3.5" />
+                                    Chưa đánh dấu sai
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="text-sm text-slate-900 leading-relaxed">
+                              <MathText text={q.stem} />
+                            </div>
+
+                            {q.imageUrl && (
+                              <img
+                                src={q.imageUrl}
+                                alt={`Hình câu ${q.order}`}
+                                referrerPolicy="no-referrer"
+                                className="max-h-56 w-auto rounded-lg border border-slate-200 object-contain"
+                              />
+                            )}
+
+                            {q.type === 'mcq' && (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                {q.options.map((opt) => {
+                                  const isAnswer = q.correctOption === opt.key;
+                                  return (
+                                    <div
+                                      key={opt.key}
+                                      className={`px-3 py-2 rounded-lg border text-xs sm:text-sm flex items-start gap-2 ${
+                                        isAnswer
+                                          ? 'border-emerald-500 bg-emerald-50 text-emerald-950 font-medium'
+                                          : 'border-slate-200 bg-white text-slate-700'
+                                      }`}
+                                    >
+                                      <span className="font-mono-code font-bold shrink-0">
+                                        {opt.key}.
+                                      </span>
+                                      <span className="flex-1 min-w-0">
+                                        <MathText text={opt.text} />
+                                      </span>
+                                      {isAnswer && (
+                                        <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-emerald-700 text-white shrink-0">
+                                          Đáp án
+                                        </span>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            {q.type === 'true_false' && (
+                              <div className="space-y-1.5">
+                                {q.statements.map((st) => (
+                                  <div
+                                    key={st.id}
+                                    className="p-2.5 rounded-lg border border-slate-200 bg-white text-xs sm:text-sm flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                                  >
+                                    <div className="flex items-start gap-2 min-w-0">
+                                      <span className="font-mono-code font-bold text-slate-700 shrink-0">
+                                        {st.id})
+                                      </span>
+                                      <span className="text-slate-800">
+                                        <MathText text={st.text} />
+                                      </span>
+                                    </div>
+                                    <span className="text-xs shrink-0">
+                                      Đáp án:{' '}
+                                      <strong className="text-emerald-800">
+                                        {st.isTrue ? 'Đúng' : 'Sai'}
+                                      </strong>
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            {q.type === 'short_answer' && (
+                              <div className="p-3 rounded-lg bg-white border border-slate-200 text-xs sm:text-sm">
+                                Đáp án đúng:{' '}
+                                <strong className="font-mono-code text-emerald-700">
+                                  {q.shortAnswer || '—'}
+                                </strong>
+                              </div>
+                            )}
+
+                            {(q.explanation?.trim() || q.explanationImageUrl) && (
+                              <div className="p-3 rounded-lg bg-blue-50/70 border border-blue-100 text-xs sm:text-sm text-slate-800 space-y-2">
+                                <div className="font-semibold text-blue-900 flex items-center gap-1.5">
+                                  <BookOpen className="w-3.5 h-3.5" />
+                                  Lời giải tham khảo
+                                </div>
+                                {q.explanation?.trim() && <MathText text={q.explanation} />}
+                                {q.explanationImageUrl && (
+                                  <img
+                                    src={q.explanationImageUrl}
+                                    alt={`Ảnh lời giải Câu ${q.order}`}
+                                    referrerPolicy="no-referrer"
+                                    className="max-h-56 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
+                                  />
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                 );
               })()}
