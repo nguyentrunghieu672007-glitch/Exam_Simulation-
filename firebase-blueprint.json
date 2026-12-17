@@ -126,6 +126,9 @@
         "showScoreToStudent": {
           "type": "boolean"
         },
+        "showExplanationToStudent": {
+          "type": "boolean"
+        },
         "totalQuestions": {
           "type": "number"
         },
@@ -386,6 +389,10 @@
         "topic": {
           "type": "string",
           "maxLength": 120
+        },
+        "studentAnswer": {
+          "type": "string",
+          "maxLength": 300
         },
         "mastered": {
           "type": "boolean"

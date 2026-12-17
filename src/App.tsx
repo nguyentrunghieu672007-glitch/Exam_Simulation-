@@ -1,21 +1,25 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
+  ArrowLeftRight,
   ArrowRight,
   BookOpen,
   Clock,
   Download,
   FilePlus2,
+  GraduationCap,
   KeyRound,
   LogIn,
   LogOut,
   Pencil,
   Play,
   Search,
+  ShieldCheck,
   Trash2,
   Users,
 } from 'lucide-react';
 import { AdminExamStudio } from './components/AdminExamStudio';
+import { AdminMistakesView } from './components/AdminMistakesView';
 import { ClassroomsView } from './components/ClassroomsView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ExamAnswerKeyModal } from './components/ExamAnswerKeyModal';
@@ -53,7 +57,7 @@ import {
   resolveExamFormat,
 } from './utils/examParser';
 
-type AppTab = 'library' | 'questions' | 'classes' | 'revision' | 'history' | 'admin';
+type AppTab = 'library' | 'questions' | 'classes' | 'revision' | 'history' | 'mistakes' | 'admin';
 
 function MainApp() {
   const [user, setUser] = useState<User | null>(null);
@@ -88,13 +92,22 @@ function MainApp() {
   const [loadingExamId, setLoadingExamId] = useState<string | null>(null);
   const [loadingAnswerKeyId, setLoadingAnswerKeyId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [viewAsRole, setViewAsRole] = useState<'admin' | 'student'>(() => {
+    try {
+      return localStorage.getItem('studyint_admin_view_mode') === 'student'
+        ? 'student'
+        : 'admin';
+    } catch {
+      return 'admin';
+    }
+  });
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
       setAuthReady(true);
       if (!isUserAdmin(currentUser)) {
-        setActiveTab((prev) => (prev === 'admin' ? 'library' : prev));
+        setActiveTab((prev) => (prev === 'admin' || prev === 'mistakes' ? 'library' : prev));
       }
       if (currentUser) {
         try {
@@ -152,7 +165,9 @@ function MainApp() {
   }, [allExams]);
 
   const filteredExams = useMemo(() => {
+    const viewingAsStudent = isUserAdmin(user) && viewAsRole === 'student';
     return allExams.filter((exam) => {
+      if (viewingAsStudent && exam.status === 'draft' && !exam.isPersonal) return false;
       if (subjectFilter !== 'Tất cả' && exam.subject !== subjectFilter) return false;
       if (gradeFilter !== 'Tất cả' && exam.grade !== gradeFilter) return false;
       if (searchQuery.trim()) {
@@ -163,7 +178,7 @@ function MainApp() {
       }
       return true;
     });
-  }, [allExams, subjectFilter, gradeFilter, searchQuery]);
+  }, [allExams, user, viewAsRole, subjectFilter, gradeFilter, searchQuery]);
 
   const handleStartExam = async (exam: Exam) => {
     setLoadingExamId(exam.id);
@@ -401,21 +416,46 @@ function MainApp() {
     );
   }
 
-  const adminFlag = isUserAdmin(user);
+  const isRealAdmin = isUserAdmin(user);
+  const adminFlag = isRealAdmin && viewAsRole === 'admin';
+
+  const handleSwitchViewRole = (nextRole: 'admin' | 'student') => {
+    if (!isRealAdmin || nextRole === viewAsRole) return;
+    setViewAsRole(nextRole);
+    try {
+      localStorage.setItem('studyint_admin_view_mode', nextRole);
+    } catch {
+      // Ignore storage failures
+    }
+    if (nextRole === 'student') {
+      setActiveTab((prev) =>
+        prev === 'admin' || prev === 'mistakes' ? 'library' : prev,
+      );
+      showToast('Đã chuyển sang chế độ Học sinh. Bạn có thể tự do quay lại chế độ Admin bất kỳ lúc nào.');
+    } else {
+      showToast('Đã quay lại chế độ Admin.');
+    }
+  };
+
   const navItems: Array<{ id: AppTab; label: string }> = [
     { id: 'library', label: 'Kho đề thi' },
     { id: 'questions', label: 'Ngân hàng câu' },
     { id: 'classes', label: 'Lớp học' },
     { id: 'revision', label: 'Ôn tập sai' },
     { id: 'history', label: 'Lịch sử thi' },
-    ...(adminFlag ? ([{ id: 'admin', label: 'Quản trị đề' }] as const) : []),
+    ...(adminFlag
+      ? ([
+          { id: 'mistakes', label: 'Câu sai học sinh' },
+          { id: 'admin', label: 'Quản trị đề' },
+        ] as const)
+      : []),
   ];
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col">
       {/* Top Bar Contract: Exactly 3 zones separated by gap-8 */}
       <header className="sticky top-0 z-30 bg-white border-b border-slate-200">
-        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <button
             type="button"
             onClick={() => setActiveTab('library')}
@@ -424,7 +464,7 @@ function MainApp() {
             Studyint
           </button>
 
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
+          <nav className="hidden md:flex items-center gap-4 lg:gap-5 text-sm font-medium text-slate-600 overflow-x-auto">
             {navItems.map((nav) => (
               <button
                 key={nav.id}
@@ -441,7 +481,43 @@ function MainApp() {
             ))}
           </nav>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            {authReady && user && isRealAdmin && (
+              <div
+                className="inline-flex items-center p-0.5 rounded-lg border border-slate-200 bg-slate-100 shrink-0"
+                role="group"
+                aria-label="Chuyển đổi giữa chế độ Admin và Học sinh"
+              >
+                <button
+                  type="button"
+                  onClick={() => handleSwitchViewRole('admin')}
+                  className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                    viewAsRole === 'admin'
+                      ? 'bg-blue-700 text-white shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                  title="Chuyển sang chế độ Admin quản trị"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>Admin</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSwitchViewRole('student')}
+                  className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                    viewAsRole === 'student'
+                      ? 'bg-emerald-700 text-white shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                  title="Truy cập tự do chế độ Học sinh"
+                >
+                  <GraduationCap className="w-3.5 h-3.5" />
+                  <span className="sm:hidden">HS</span>
+                  <span className="hidden sm:inline">Học sinh</span>
+                </button>
+              </div>
+            )}
+
             {authReady && user ? (
               <button
                 type="button"
@@ -449,11 +525,11 @@ function MainApp() {
                 className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
                 title="Bấm để đăng xuất"
               >
-                <span className={adminFlag ? 'text-blue-700' : 'text-slate-500'}>
+                <span className={adminFlag ? 'text-blue-700' : 'text-emerald-700'}>
                   {adminFlag ? 'Admin' : 'Học sinh'}
                 </span>
                 <span className="text-slate-300" aria-hidden="true">·</span>
-                <span className="max-w-[130px] truncate">
+                <span className="max-w-[110px] truncate">
                   {user.displayName || user.email}
                 </span>
                 <LogOut className="w-3.5 h-3.5 text-slate-500" />
@@ -492,6 +568,25 @@ function MainApp() {
 
       {/* Main Container */}
       <main className="max-w-[1280px] w-full mx-auto px-4 sm:px-6 py-8 flex-1 space-y-8">
+        {isRealAdmin && viewAsRole === 'student' && (
+          <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-xs sm:text-sm text-emerald-950">
+              <GraduationCap className="w-4 h-4 text-emerald-700 shrink-0" />
+              <span>
+                Bạn đang truy cập ở <strong>chế độ Học sinh</strong> (mọi lớp học và đề thi đã xuất bản đều mở để trải nghiệm và làm bài thử).
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleSwitchViewRole('admin')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5" />
+              Quay lại chế độ Admin
+            </button>
+          </div>
+        )}
+
         {toastMsg && (
           <div className="bg-slate-900 text-white text-sm px-4 py-3 rounded-xl flex items-center justify-between">
             <span>{toastMsg}</span>
@@ -842,6 +937,14 @@ function MainApp() {
         )}
 
         {activeTab === 'history' && <HistoryView attempts={attempts} />}
+
+        {activeTab === 'mistakes' && adminFlag && user && (
+          <AdminMistakesView
+            user={user}
+            exams={allExams}
+            onNotify={showToast}
+          />
+        )}
 
         {activeTab === 'admin' && adminFlag && (
           <AdminExamStudio

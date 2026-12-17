@@ -84,6 +84,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const safePdfHref = useMemo(() => getSafePdfHref(exam.pdfUrl), [exam.pdfUrl]);
   const canShowScore = exam.showScoreToStudent !== false;
+  const canShowExplanation = exam.showExplanationToStudent !== false;
   const [hasStarted, setHasStarted] = useState<boolean>(() => questions.length === 0);
   const [showPdfPrintModal, setShowPdfPrintModal] = useState(false);
   const [navWidth, setNavWidth] = useState<number>(() => {
@@ -817,32 +818,39 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                 </span>
               </div>
             )}
-
-            {(q.explanation?.trim() || q.explanationImageUrl) && (
-              <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50/40 px-4 py-3.5 space-y-2">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-blue-800">
-                  <BookOpen className="w-3.5 h-3.5" />
-                  <span>Lời giải chi tiết</span>
-                </div>
-                {q.explanation?.trim() && (
-                  <div className="text-sm leading-relaxed text-slate-800">
-                    <MathText text={q.explanation} />
-                  </div>
-                )}
-                {q.explanationImageUrl && (
-                  <div>
-                    <img
-                      src={q.explanationImageUrl}
-                      alt={`Ảnh lời giải Câu ${q.order}`}
-                      referrerPolicy="no-referrer"
-                      onClick={() => setZoomedImageUrl(q.explanationImageUrl!)}
-                      className="max-h-72 w-auto max-w-full rounded-lg border border-slate-200 bg-white object-contain cursor-zoom-in"
-                    />
-                  </div>
-                )}
-              </div>
-            )}
           </div>
+        )}
+
+        {submittedResult && (q.explanation?.trim() || q.explanationImageUrl) && (
+          canShowExplanation ? (
+            <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50/40 px-4 py-3.5 space-y-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-blue-800">
+                <BookOpen className="w-3.5 h-3.5" />
+                <span>Lời giải chi tiết</span>
+              </div>
+              {q.explanation?.trim() && (
+                <div className="text-sm leading-relaxed text-slate-800">
+                  <MathText text={q.explanation} />
+                </div>
+              )}
+              {q.explanationImageUrl && (
+                <div>
+                  <img
+                    src={q.explanationImageUrl}
+                    alt={`Ảnh lời giải Câu ${q.order}`}
+                    referrerPolicy="no-referrer"
+                    onClick={() => setZoomedImageUrl(q.explanationImageUrl!)}
+                    className="max-h-72 w-auto max-w-full rounded-lg border border-slate-200 bg-white object-contain cursor-zoom-in"
+                  />
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 flex items-center gap-2 text-xs text-slate-600">
+              <EyeOff className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <span>Giáo viên không bật hiển thị lời giải chi tiết cho bài giao này.</span>
+            </div>
+          )
         )}
       </article>
     );
@@ -1324,7 +1332,9 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                       <p className="text-sm text-slate-600 flex items-center gap-1.5">
                         <EyeOff className="w-4 h-4 text-slate-500 shrink-0" />
                         <span>
-                          Bài làm của bạn đã được lưu lại và gửi tới Admin. Điểm số và đáp án chi tiết đang được giáo viên ẩn đối với đề này.
+                          {canShowExplanation
+                            ? 'Bài làm của bạn đã được lưu lại và gửi tới Admin. Điểm số và đáp án đúng/sai đang được giáo viên ẩn đối với đề này (bạn có thể xem lời giải chi tiết bên dưới).'
+                            : 'Bài làm của bạn đã được lưu lại và gửi tới Admin. Điểm số, đáp án và lời giải chi tiết đang được giáo viên ẩn đối với đề này.'}
                         </span>
                       </p>
                     </div>

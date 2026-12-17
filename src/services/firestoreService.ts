@@ -17,8 +17,10 @@ import {
 import { getDownloadURL, ref as storageRef, uploadBytes } from 'firebase/storage';
 import { updateProfile, type User } from 'firebase/auth';
 import { db, handleFirestoreError, isUserAdmin, OperationType, storage } from '../firebase';
-import { gradeExam, resolveExamFormat } from '../utils/examParser';
+import { gradeExam, normalizeShortAnswer, resolveExamFormat } from '../utils/examParser';
 import type {
+  AdminStudentAttemptDetail,
+  AdminWrongQuestionDetail,
   BankQuestionRecord,
   ClassAssignment,
   ClassInvite,
@@ -34,8 +36,53 @@ import type {
   ExamQuestion,
   StudentAnswersMap,
   StudentEnrolledClass,
+  StudentQuestionAnswer,
   WrongQuestionRecord,
 } from '../types/exam';
+
+export function formatStudentAnswerSummary(
+  q: Pick<ExamQuestion, 'type' | 'statements'>,
+  ans?: StudentQuestionAnswer,
+): string {
+  if (!ans) return '(Bỏ trống)';
+  if (q.type === 'mcq') {
+    return ans.mcqChoice ? `Chọn ${ans.mcqChoice}` : '(Bỏ trống)';
+  }
+  if (q.type === 'true_false') {
+    const tf = ans.tfChoices;
+    if (!tf || Object.keys(tf).length === 0) return '(Bỏ trống)';
+    const parts = (q.statements || []).slice(0, 4).map((st) => {
+      const picked = tf[st.id];
+      return `${st.id}) ${picked === true ? 'Đúng' : picked === false ? 'Sai' : '—'}`;
+    });
+    return parts.join(' · ') || '(Bỏ trống)';
+  }
+  if (q.type === 'short_answer') {
+    return ans.shortInput?.trim() ? `Điền: ${ans.shortInput.trim()}` : '(Bỏ trống)';
+  }
+  return ans.essayText?.trim() ? ans.essayText.trim().slice(0, 180) : '(Bỏ trống)';
+}
+
+export function formatCorrectAnswerSummary(q: {
+  type: ExamQuestion['type'];
+  correctOption?: string;
+  statements: ExamQuestion['statements'];
+  shortAnswer?: string;
+}): string {
+  if (q.type === 'mcq') {
+    return q.correctOption ? `Đáp án ${q.correctOption}` : 'Chưa cập nhật';
+  }
+  if (q.type === 'true_false') {
+    const parts = (q.statements || [])
+      .slice(0, 4)
+      .map((st) => `${st.id}) ${st.isTrue ? 'Đúng' : 'Sai'}`);
+    return parts.join(' · ') || 'Chưa cập nhật';
+  }
+  if (q.type === 'short_answer') {
+    return q.shortAnswer?.trim() ? q.shortAnswer.trim() : 'Chưa cập nhật';
+  }
+  return 'Tự luận';
+}
 
 function serializeAnswersSummary(answers: StudentAnswersMap): string {
   const full = JSON.stringify(answers);
@@ -428,36 +475,40 @@ export async function recordExamAttemptAndMistakes(params: {
       (q) => q.type !== 'essay' && q.part !== 'TL' && !grading.perQuestion[q.id]?.isCorrect,
     );
     if (wrongItems.length > 0) {
-      const batch = writeBatch(db);
-      for (const q of wrongItems.slice(0, 20)) {
-        const itemId = sanitizeId(`${exam.id}_q${q.order}`);
-        const itemRef = doc(db, 'users', uid, 'wrongQuestions', itemId);
-        const payload: Record<string, unknown> = {
-          ownerId: uid,
-          examId: sanitizeId(exam.id),
-          examTitle: exam.title.slice(0, 200),
-          subject: exam.subject.slice(0, 60),
-          questionOrder: q.order,
-          type: q.type,
-          stem: q.stem.slice(0, 6000),
-          options: (q.options || []).slice(0, 4),
-          statements: (q.statements || []).slice(0, 4),
-          mastered: false,
-          reviewCount: 0,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        };
-        if (q.imageUrl && q.imageUrl.length <= 350000) payload.imageUrl = q.imageUrl;
-        if (q.correctOption) payload.correctOption = q.correctOption.slice(0, 4);
-        if (q.shortAnswer) payload.shortAnswer = q.shortAnswer.slice(0, 12);
-        if (q.explanation) payload.explanation = q.explanation.slice(0, 4000);
-        if (q.explanationImageUrl && q.explanationImageUrl.length <= 350000) {
-          payload.explanationImageUrl = q.explanationImageUrl;
+      for (let offset = 0; offset < Math.min(wrongItems.length, 45); offset += 20) {
+        const chunk = wrongItems.slice(offset, offset + 20);
+        const batch = writeBatch(db);
+        for (const q of chunk) {
+          const itemId = sanitizeId(`${exam.id}_q${q.order}`);
+          const itemRef = doc(db, 'users', uid, 'wrongQuestions', itemId);
+          const payload: Record<string, unknown> = {
+            ownerId: uid,
+            examId: sanitizeId(exam.id),
+            examTitle: exam.title.slice(0, 200),
+            subject: exam.subject.slice(0, 60),
+            questionOrder: q.order,
+            type: q.type,
+            stem: q.stem.slice(0, 6000),
+            options: (q.options || []).slice(0, 4),
+            statements: (q.statements || []).slice(0, 4),
+            studentAnswer: formatStudentAnswerSummary(q, answers[q.id]).slice(0, 300),
+            mastered: false,
+            reviewCount: 0,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          };
+          if (q.imageUrl && q.imageUrl.length <= 350000) payload.imageUrl = q.imageUrl;
+          if (q.correctOption) payload.correctOption = q.correctOption.slice(0, 4);
+          if (q.shortAnswer) payload.shortAnswer = q.shortAnswer.slice(0, 12);
+          if (q.explanation) payload.explanation = q.explanation.slice(0, 4000);
+          if (q.explanationImageUrl && q.explanationImageUrl.length <= 350000) {
+            payload.explanationImageUrl = q.explanationImageUrl;
+          }
+          if (q.topic) payload.topic = q.topic.slice(0, 120);
+          batch.set(itemRef, payload);
         }
-        if (q.topic) payload.topic = q.topic.slice(0, 120);
-        batch.set(itemRef, payload);
+        await batch.commit();
       }
-      await batch.commit();
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, attemptPath);
@@ -1067,8 +1118,17 @@ export async function assignExamToClass(params: {
   classroom: Classroom;
   sourceExam: Exam;
   dueDateLabel?: string;
+  showScoreToStudent?: boolean;
+  showExplanationToStudent?: boolean;
 }): Promise<string> {
-  const { user, classroom, sourceExam, dueDateLabel } = params;
+  const {
+    user,
+    classroom,
+    sourceExam,
+    dueDateLabel,
+    showScoreToStudent,
+    showExplanationToStudent,
+  } = params;
   const assignmentId = sanitizeId(`asg_${sourceExam.id}_${Date.now()}`);
   const path = `classrooms/${classroom.id}/assignments/${assignmentId}`;
 
@@ -1095,7 +1155,14 @@ export async function assignExamToClass(params: {
       status: 'published',
       pdfUrl: (sourceExam.pdfUrl || '').slice(0, 780000),
       pdfFileName: (sourceExam.pdfFileName || '').slice(0, 200),
-      showScoreToStudent: sourceExam.showScoreToStudent !== false,
+      showScoreToStudent:
+        typeof showScoreToStudent === 'boolean'
+          ? showScoreToStudent
+          : sourceExam.showScoreToStudent !== false,
+      showExplanationToStudent:
+        typeof showExplanationToStudent === 'boolean'
+          ? showExplanationToStudent
+          : sourceExam.showExplanationToStudent !== false,
       totalQuestions: questions.length,
       part1Count: questions.filter((q) => q.part === 'I').length,
       part2Count: questions.filter((q) => q.part === 'II').length,
@@ -1189,6 +1256,22 @@ export async function updateClassAssignmentScoreVisibility(
   try {
     await updateDoc(doc(db, 'classrooms', classId, 'assignments', assignmentId), {
       showScoreToStudent,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateClassAssignmentExplanationVisibility(
+  classId: string,
+  assignmentId: string,
+  showExplanationToStudent: boolean,
+): Promise<void> {
+  const path = `classrooms/${classId}/assignments/${assignmentId}`;
+  try {
+    await updateDoc(doc(db, 'classrooms', classId, 'assignments', assignmentId), {
+      showExplanationToStudent,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -1399,6 +1482,7 @@ export async function syncAndRegradeExamAssignmentsAndSubmissions(params: {
       });
       oldIdByExamOrAsgId.set(asgId, oldIdByOrder);
 
+      const existingAsgData = asgDoc.data();
       await updateDoc(asgDoc.ref, {
         title: examMeta.title.slice(0, 200),
         subject: examMeta.subject.slice(0, 60),
@@ -1409,7 +1493,14 @@ export async function syncAndRegradeExamAssignmentsAndSubmissions(params: {
         durationMinutes: examMeta.durationMinutes,
         pdfUrl: (examMeta.pdfUrl || '').trim().slice(0, 780000),
         pdfFileName: (examMeta.pdfFileName || '').trim().slice(0, 200),
-        showScoreToStudent: examMeta.showScoreToStudent !== false,
+        showScoreToStudent:
+          typeof existingAsgData.showScoreToStudent === 'boolean'
+            ? existingAsgData.showScoreToStudent
+            : examMeta.showScoreToStudent !== false,
+        showExplanationToStudent:
+          typeof existingAsgData.showExplanationToStudent === 'boolean'
+            ? existingAsgData.showExplanationToStudent
+            : examMeta.showExplanationToStudent !== false,
         totalQuestions: normalizedQuestions.length,
         part1Count: normalizedQuestions.filter((q) => q.part === 'I').length,
         part2Count: normalizedQuestions.filter((q) => q.part === 'II').length,
@@ -1818,5 +1909,805 @@ export async function markBankQuestionsUsedInExam(
     }
   }
 }
+
+// ==========================================
+// ADMIN STUDENT MISTAKES OVERVIEW & HISTORICAL BACKFILL
+// ==========================================
+
+function toEpochMs(
+  val: { seconds: number; nanoseconds?: number } | Date | null | undefined,
+): number {
+  if (!val) return 0;
+  if (val instanceof Date) return val.getTime();
+  if (typeof val === 'object' && 'seconds' in val && typeof val.seconds === 'number') {
+    return val.seconds * 1000;
+  }
+  return 0;
+}
+
+function buildWrongQuestionDetailsFromAnswers(
+  questions: ExamQuestion[],
+  parsedAnswers: StudentAnswersMap,
+  examFormat?: ExamFormat,
+): {
+  wrongDetails: AdminWrongQuestionDetail[];
+  grading: ExamGradingResult;
+  totalObjectiveQuestions: number;
+} {
+  // Support matching by direct question id or fallback order key if IDs shifted on older saves
+  const normalizedAnswers: StudentAnswersMap = { ...parsedAnswers };
+  for (const q of questions) {
+    if (!normalizedAnswers[q.id]) {
+      const orderFallback = parsedAnswers[`q_${q.order}`];
+      if (orderFallback) {
+        normalizedAnswers[q.id] = orderFallback;
+      }
+    }
+  }
+
+  const resolvedFormat = examFormat || resolveExamFormat(undefined, questions);
+  const grading = gradeExam(questions, normalizedAnswers, resolvedFormat);
+  let totalObjectiveQuestions = 0;
+  const wrongDetails: AdminWrongQuestionDetail[] = [];
+
+  for (const q of questions) {
+    const isEssay = q.type === 'essay' || q.part === 'TL';
+    if (isEssay) continue;
+    totalObjectiveQuestions += 1;
+
+    const res = grading.perQuestion[q.id];
+    if (res?.isCorrect) continue;
+
+    const ans = normalizedAnswers[q.id];
+    const earned = res?.earnedPoints ?? 0;
+    const maxPts = res?.maxPoints ?? q.points ?? 0;
+    wrongDetails.push({
+      questionId: q.id,
+      order: q.order,
+      part: q.part,
+      type: q.type,
+      stem: q.stem,
+      imageUrl: q.imageUrl,
+      options: q.options || [],
+      correctOption: q.correctOption,
+      statements: q.statements || [],
+      shortAnswer: q.shortAnswer,
+      explanation: q.explanation,
+      explanationImageUrl: q.explanationImageUrl,
+      topic: q.topic,
+      studentAnswerSummary: formatStudentAnswerSummary(q, ans),
+      correctAnswerSummary: formatCorrectAnswerSummary(q),
+      studentAnswerObj: ans,
+      earnedPoints: earned,
+      maxPoints: maxPts,
+      isPartial: earned > 0 && earned < maxPts,
+    });
+  }
+
+  return { wrongDetails, grading, totalObjectiveQuestions };
+}
+
+function convertLegacyWrongQuestionToDetail(
+  wq: WrongQuestionRecord,
+): AdminWrongQuestionDetail {
+  const part =
+    wq.type === 'true_false'
+      ? 'II'
+      : wq.type === 'short_answer'
+        ? 'III'
+        : wq.type === 'essay'
+          ? 'TL'
+          : 'I';
+  return {
+    questionId: wq.id,
+    order: wq.questionOrder,
+    part,
+    type: wq.type,
+    stem: wq.stem,
+    imageUrl: wq.imageUrl,
+    options: wq.options || [],
+    correctOption: wq.correctOption,
+    statements: wq.statements || [],
+    shortAnswer: wq.shortAnswer,
+    explanation: wq.explanation,
+    explanationImageUrl: wq.explanationImageUrl,
+    topic: wq.topic,
+    studentAnswerSummary: wq.studentAnswer || '(Bản ghi cũ trước khi lưu lựa chọn HS)',
+    correctAnswerSummary: formatCorrectAnswerSummary({
+      type: wq.type,
+      correctOption: wq.correctOption,
+      statements: wq.statements || [],
+      shortAnswer: wq.shortAnswer,
+    }),
+    earnedPoints: 0,
+    maxPoints: wq.type === 'true_false' ? 1 : wq.type === 'short_answer' ? 0.5 : 0.25,
+    isPartial: false,
+    fromLegacyBank: true,
+  };
+}
+
+export interface AdminMistakesOverviewResult {
+  records: AdminStudentAttemptDetail[];
+  questionsCache: Record<string, ExamQuestion[]>;
+  studentCount: number;
+  legacyWrongQuestionsTotal: number;
+}
+
+export async function fetchAdminStudentMistakesOverview(
+  adminUser: User,
+  knownExams: Exam[],
+): Promise<AdminMistakesOverviewResult> {
+  if (!isUserAdmin(adminUser)) {
+    throw new Error('Chỉ tài khoản Admin mới có quyền xem chi tiết câu sai của học sinh.');
+  }
+
+  const questionsCache: Record<string, ExamQuestion[]> = {};
+  const examMetaById = new Map<string, Exam>();
+  const examByNormalizedTitle = new Map<string, Exam>();
+
+  for (const ex of knownExams) {
+    examMetaById.set(ex.id, ex);
+    const normTitle = ex.title.trim().toLowerCase();
+    if (normTitle && !examByNormalizedTitle.has(normTitle)) {
+      examByNormalizedTitle.set(normTitle, ex);
+    }
+    if (ex.isSample && ex.questions) {
+      questionsCache[`exam:${ex.id}`] = ex.questions;
+    }
+  }
+
+  // 1. Discover users (non-PII /users collection) & classrooms
+  const studentNameMap = new Map<string, string>();
+  const allStudentUids = new Set<string>();
+
+  try {
+    const usersSnap = await getDocs(query(collection(db, 'users'), limit(250)));
+    usersSnap.forEach((d) => {
+      allStudentUids.add(d.id);
+      const data = d.data() as { displayName?: string };
+      if (data.displayName) {
+        studentNameMap.set(d.id, data.displayName);
+      }
+    });
+  } catch (err) {
+    if (!isPermissionDeniedError(err)) {
+      handleFirestoreError(err, OperationType.LIST, 'users');
+    }
+  }
+
+  const classrooms = await fetchTeacherClassrooms();
+  const classroomNameMap = new Map<string, string>();
+  const assignmentMetaMap = new Map<string, ClassAssignment>();
+  const rawSubmissions: Array<{
+    sub: ClassSubmission;
+    className: string;
+    assignment?: ClassAssignment;
+  }> = [];
+
+  await Promise.all(
+    classrooms.map(async (cls) => {
+      classroomNameMap.set(cls.id, cls.name);
+      const [membersSnap, asgSnap, subsSnap] = await Promise.all([
+        getDocs(query(collection(db, 'classrooms', cls.id, 'members'), limit(200))),
+        getDocs(query(collection(db, 'classrooms', cls.id, 'assignments'), limit(60))),
+        getDocs(
+          query(
+            collection(db, 'classrooms', cls.id, 'submissions'),
+            orderBy('createdAt', 'desc'),
+            limit(200),
+          ),
+        ),
+      ]);
+
+      membersSnap.forEach((m) => {
+        const mem = m.data() as ClassMember;
+        allStudentUids.add(m.id);
+        if (mem.studentName) studentNameMap.set(m.id, mem.studentName);
+      });
+
+      const localAsgMap = new Map<string, ClassAssignment>();
+      asgSnap.forEach((a) => {
+        const asg: ClassAssignment = {
+          ...(a.data() as Omit<ClassAssignment, 'id'>),
+          id: a.id,
+          assignmentId: a.id,
+          classId: cls.id,
+        };
+        localAsgMap.set(a.id, asg);
+        assignmentMetaMap.set(`${cls.id}:${a.id}`, asg);
+      });
+
+      subsSnap.forEach((s) => {
+        const sub: ClassSubmission = {
+          ...(s.data() as Omit<ClassSubmission, 'id'>),
+          id: s.id,
+        };
+        allStudentUids.add(sub.studentUid);
+        if (sub.studentName && !studentNameMap.has(sub.studentUid)) {
+          studentNameMap.set(sub.studentUid, sub.studentName);
+        }
+        rawSubmissions.push({
+          sub,
+          className: cls.name,
+          assignment: localAsgMap.get(sub.assignmentId),
+        });
+      });
+    }),
+  );
+
+  // 2. Fetch attempts & wrongQuestions for all discovered students (batches of 8)
+  const uidList = Array.from(allStudentUids);
+  const rawAttempts: ExamAttemptRecord[] = [];
+  const wrongBankByUid = new Map<string, WrongQuestionRecord[]>();
+
+  for (let i = 0; i < uidList.length; i += 8) {
+    const chunk = uidList.slice(i, i + 8);
+    await Promise.all(
+      chunk.map(async (uid) => {
+        const [attRes, wqRes] = await Promise.allSettled([
+          getDocs(
+            query(collection(db, 'users', uid, 'attempts'), orderBy('createdAt', 'desc'), limit(80)),
+          ),
+          getDocs(
+            query(
+              collection(db, 'users', uid, 'wrongQuestions'),
+              orderBy('updatedAt', 'desc'),
+              limit(150),
+            ),
+          ),
+        ]);
+        if (attRes.status === 'fulfilled') {
+          attRes.value.forEach((d) => {
+            rawAttempts.push({
+              ...(d.data() as Omit<ExamAttemptRecord, 'id'>),
+              id: d.id,
+            });
+          });
+        }
+        if (wqRes.status === 'fulfilled') {
+          wrongBankByUid.set(
+            uid,
+            wqRes.value.docs.map((d) => ({
+              ...(d.data() as Omit<WrongQuestionRecord, 'id'>),
+              id: d.id,
+            })),
+          );
+        }
+      }),
+    );
+  }
+
+  // 3. Pre-load question banks for referenced assignments & exams
+  const assignmentFetchPairs = new Map<string, { classId: string; assignmentId: string }>();
+  const examFetchIds = new Set<string>();
+
+  for (const { sub, assignment } of rawSubmissions) {
+    assignmentFetchPairs.set(`${sub.classId}:${sub.assignmentId}`, {
+      classId: sub.classId,
+      assignmentId: sub.assignmentId,
+    });
+    if (assignment?.sourceExamId) examFetchIds.add(assignment.sourceExamId);
+    const titleMatched = examByNormalizedTitle.get(sub.examTitle.trim().toLowerCase());
+    if (titleMatched) examFetchIds.add(titleMatched.id);
+  }
+
+  for (const att of rawAttempts) {
+    const examMeta = examMetaById.get(att.examId);
+    if (examMeta && !examMeta.isSample && !examMeta.isPersonal) {
+      examFetchIds.add(att.examId);
+    } else if (!examMeta) {
+      examFetchIds.add(att.examId);
+    }
+    const titleMatched = examByNormalizedTitle.get(att.examTitle.trim().toLowerCase());
+    if (titleMatched && !titleMatched.isSample && !titleMatched.isPersonal) {
+      examFetchIds.add(titleMatched.id);
+    }
+  }
+
+  await Promise.all([
+    ...Array.from(assignmentFetchPairs.entries()).map(async ([key, pair]) => {
+      try {
+        const qSnap = await getDocs(
+          query(
+            collection(db, 'classrooms', pair.classId, 'assignments', pair.assignmentId, 'questions'),
+            orderBy('order', 'asc'),
+            limit(120),
+          ),
+        );
+        if (!qSnap.empty) {
+          questionsCache[`asg:${key}`] = qSnap.docs.map((d) => ({
+            ...(d.data() as Omit<ExamQuestion, 'id'>),
+            id: d.id,
+          }));
+        }
+      } catch {
+        // Ignore if assignment deleted
+      }
+    }),
+    ...Array.from(examFetchIds).map(async (examId) => {
+      if (questionsCache[`exam:${examId}`]) return;
+      try {
+        const qSnap = await getDocs(
+          query(collection(db, 'exams', examId, 'questions'), orderBy('order', 'asc'), limit(120)),
+        );
+        if (!qSnap.empty) {
+          questionsCache[`exam:${examId}`] = qSnap.docs.map((d) => ({
+            ...(d.data() as Omit<ExamQuestion, 'id'>),
+            id: d.id,
+          }));
+        }
+      } catch {
+        // Ignore if exam deleted or personal
+      }
+    }),
+  ]);
+
+  const resolveQuestionsForSubmission = (
+    sub: ClassSubmission,
+    asg?: ClassAssignment,
+  ): { questions: ExamQuestion[]; examFormat?: ExamFormat; cacheKey: string } => {
+    const asgKey = `asg:${sub.classId}:${sub.assignmentId}`;
+    if (questionsCache[asgKey]?.length) {
+      return {
+        questions: questionsCache[asgKey],
+        examFormat: asg?.examFormat,
+        cacheKey: asgKey,
+      };
+    }
+    if (asg?.sourceExamId && questionsCache[`exam:${asg.sourceExamId}`]?.length) {
+      return {
+        questions: questionsCache[`exam:${asg.sourceExamId}`],
+        examFormat: asg.examFormat,
+        cacheKey: `exam:${asg.sourceExamId}`,
+      };
+    }
+    const titleMatched = examByNormalizedTitle.get(sub.examTitle.trim().toLowerCase());
+    if (titleMatched && questionsCache[`exam:${titleMatched.id}`]?.length) {
+      return {
+        questions: questionsCache[`exam:${titleMatched.id}`],
+        examFormat: titleMatched.examFormat,
+        cacheKey: `exam:${titleMatched.id}`,
+      };
+    }
+    return { questions: [], cacheKey: asgKey };
+  };
+
+  const resolveQuestionsForAttempt = (
+    att: ExamAttemptRecord,
+  ): { questions: ExamQuestion[]; examFormat?: ExamFormat; cacheKey: string } => {
+    const directKey = `exam:${att.examId}`;
+    if (questionsCache[directKey]?.length) {
+      return {
+        questions: questionsCache[directKey],
+        examFormat: examMetaById.get(att.examId)?.examFormat,
+        cacheKey: directKey,
+      };
+    }
+    // Check if attempt came from a classroom assignment
+    for (const [key, asg] of assignmentMetaMap.entries()) {
+      if (asg.id === att.examId && questionsCache[`asg:${key}`]?.length) {
+        return {
+          questions: questionsCache[`asg:${key}`],
+          examFormat: asg.examFormat,
+          cacheKey: `asg:${key}`,
+        };
+      }
+    }
+    const titleMatched = examByNormalizedTitle.get(att.examTitle.trim().toLowerCase());
+    if (titleMatched && questionsCache[`exam:${titleMatched.id}`]?.length) {
+      return {
+        questions: questionsCache[`exam:${titleMatched.id}`],
+        examFormat: titleMatched.examFormat,
+        cacheKey: `exam:${titleMatched.id}`,
+      };
+    }
+    return { questions: [], cacheKey: directKey };
+  };
+
+  const records: AdminStudentAttemptDetail[] = [];
+  const matchedWrongDocKeys = new Set<string>();
+
+  // 4. Build classroom submission details
+  for (const { sub, className, assignment } of rawSubmissions) {
+    let parsedAnswers: StudentAnswersMap | null = null;
+    if (sub.answersSummary) {
+      try {
+        const parsed = JSON.parse(sub.answersSummary) as StudentAnswersMap;
+        if (parsed && typeof parsed === 'object') parsedAnswers = parsed;
+      } catch {
+        parsedAnswers = null;
+      }
+    }
+
+    const { questions, examFormat } = resolveQuestionsForSubmission(sub, assignment);
+    const hasDetailedAnswers = Boolean(parsedAnswers);
+    const studentWrongBank = wrongBankByUid.get(sub.studentUid) || [];
+    const legacyMatches = studentWrongBank.filter(
+      (wq) =>
+        wq.examId === sub.assignmentId ||
+        (assignment?.sourceExamId && wq.examId === assignment.sourceExamId) ||
+        wq.examTitle.trim().toLowerCase() === sub.examTitle.trim().toLowerCase(),
+    );
+
+    let wrongDetails: AdminWrongQuestionDetail[] = [];
+    let totalObjectiveQuestions = questions.filter(
+      (q) => q.type !== 'essay' && q.part !== 'TL',
+    ).length;
+    let missingQuestionsReason: AdminStudentAttemptDetail['missingQuestionsReason'] = null;
+
+    if (hasDetailedAnswers && questions.length > 0 && parsedAnswers) {
+      const built = buildWrongQuestionDetailsFromAnswers(questions, parsedAnswers, examFormat);
+      wrongDetails = built.wrongDetails;
+      totalObjectiveQuestions = built.totalObjectiveQuestions;
+      legacyMatches.forEach((wq) => matchedWrongDocKeys.add(`${sub.studentUid}:${wq.id}`));
+    } else if (legacyMatches.length > 0) {
+      wrongDetails = legacyMatches
+        .sort((a, b) => a.questionOrder - b.questionOrder)
+        .map(convertLegacyWrongQuestionToDetail);
+      legacyMatches.forEach((wq) => matchedWrongDocKeys.add(`${sub.studentUid}:${wq.id}`));
+    } else if (!hasDetailedAnswers) {
+      missingQuestionsReason = 'no_answers_summary';
+    } else {
+      missingQuestionsReason = 'exam_not_found';
+    }
+
+    records.push({
+      id: sub.id,
+      recordKind: 'submission',
+      source: 'classroom',
+      studentUid: sub.studentUid,
+      studentName: sub.studentName || studentNameMap.get(sub.studentUid) || 'Học sinh',
+      classId: sub.classId,
+      className,
+      assignmentId: sub.assignmentId,
+      examId: sub.assignmentId,
+      sourceExamId: assignment?.sourceExamId,
+      examTitle: sub.examTitle,
+      subject: sub.subject,
+      score: sub.score,
+      maxScore: sub.maxScore,
+      part1Score: sub.part1Score,
+      part2Score: sub.part2Score,
+      part3Score: sub.part3Score,
+      correctCount: sub.correctCount,
+      totalCount: sub.totalCount,
+      durationSeconds: sub.durationSeconds,
+      createdAt: sub.createdAt,
+      hasDetailedAnswers,
+      wrongDetails,
+      totalObjectiveQuestions,
+      missingQuestionsReason,
+      rawAnswersSummary: sub.answersSummary,
+    });
+  }
+
+  // 5. Add non-duplicated attempts (Kho đề tự luyện / lịch sử cũ)
+  for (const att of rawAttempts) {
+    const attTs = toEpochMs(att.createdAt);
+    const isMirrorOfSubmission = records.some(
+      (rec) =>
+        rec.recordKind === 'submission' &&
+        rec.studentUid === att.ownerId &&
+        (rec.assignmentId === att.examId ||
+          rec.sourceExamId === att.examId ||
+          rec.examTitle.trim().toLowerCase() === att.examTitle.trim().toLowerCase()) &&
+        Math.abs(toEpochMs(rec.createdAt) - attTs) <= 90_000 &&
+        Math.abs(rec.score - att.score) < 0.01,
+    );
+    if (isMirrorOfSubmission) continue;
+
+    let parsedAnswers: StudentAnswersMap | null = null;
+    if (att.answersSummary) {
+      try {
+        const parsed = JSON.parse(att.answersSummary) as StudentAnswersMap;
+        if (parsed && typeof parsed === 'object') parsedAnswers = parsed;
+      } catch {
+        parsedAnswers = null;
+      }
+    }
+
+    const { questions, examFormat } = resolveQuestionsForAttempt(att);
+    const hasDetailedAnswers = Boolean(parsedAnswers);
+    const studentWrongBank = wrongBankByUid.get(att.ownerId) || [];
+    const legacyMatches = studentWrongBank.filter(
+      (wq) =>
+        wq.examId === att.examId ||
+        wq.examTitle.trim().toLowerCase() === att.examTitle.trim().toLowerCase(),
+    );
+
+    let wrongDetails: AdminWrongQuestionDetail[] = [];
+    let totalObjectiveQuestions = questions.filter(
+      (q) => q.type !== 'essay' && q.part !== 'TL',
+    ).length;
+    let missingQuestionsReason: AdminStudentAttemptDetail['missingQuestionsReason'] = null;
+
+    if (hasDetailedAnswers && questions.length > 0 && parsedAnswers) {
+      const built = buildWrongQuestionDetailsFromAnswers(questions, parsedAnswers, examFormat);
+      wrongDetails = built.wrongDetails;
+      totalObjectiveQuestions = built.totalObjectiveQuestions;
+      legacyMatches.forEach((wq) => matchedWrongDocKeys.add(`${att.ownerId}:${wq.id}`));
+    } else if (legacyMatches.length > 0) {
+      wrongDetails = legacyMatches
+        .sort((a, b) => a.questionOrder - b.questionOrder)
+        .map(convertLegacyWrongQuestionToDetail);
+      legacyMatches.forEach((wq) => matchedWrongDocKeys.add(`${att.ownerId}:${wq.id}`));
+    } else if (!hasDetailedAnswers) {
+      missingQuestionsReason = 'no_answers_summary';
+    } else {
+      missingQuestionsReason = 'exam_not_found';
+    }
+
+    records.push({
+      id: att.id,
+      recordKind: 'attempt',
+      source: 'library',
+      studentUid: att.ownerId,
+      studentName: studentNameMap.get(att.ownerId) || 'Học sinh',
+      examId: att.examId,
+      examTitle: att.examTitle,
+      subject: att.subject,
+      score: att.score,
+      maxScore: att.maxScore,
+      part1Score: att.part1Score,
+      part2Score: att.part2Score,
+      part3Score: att.part3Score,
+      correctCount: att.correctCount,
+      totalCount: att.totalCount,
+      durationSeconds: att.durationSeconds,
+      createdAt: att.createdAt,
+      hasDetailedAnswers,
+      wrongDetails,
+      totalObjectiveQuestions,
+      missingQuestionsReason,
+      rawAnswersSummary: att.answersSummary,
+    });
+  }
+
+  // 6. Synthesize any unmatched legacy wrongQuestions (ancient attempts whose attempt log wasn't fetched)
+  let legacyWrongQuestionsTotal = 0;
+  for (const [uid, list] of wrongBankByUid.entries()) {
+    legacyWrongQuestionsTotal += list.length;
+    const unmatched = list.filter((wq) => !matchedWrongDocKeys.has(`${uid}:${wq.id}`));
+    if (unmatched.length === 0) continue;
+
+    const groupedByExam = new Map<string, WrongQuestionRecord[]>();
+    for (const wq of unmatched) {
+      const groupKey = wq.examId || wq.examTitle;
+      const arr = groupedByExam.get(groupKey) || [];
+      arr.push(wq);
+      groupedByExam.set(groupKey, arr);
+    }
+
+    for (const [examKey, groupItems] of groupedByExam.entries()) {
+      const first = groupItems[0];
+      records.push({
+        id: `legacy_${uid}_${sanitizeId(examKey)}`,
+        recordKind: 'attempt',
+        source: 'library',
+        studentUid: uid,
+        studentName: studentNameMap.get(uid) || 'Học sinh',
+        examId: first.examId,
+        examTitle: first.examTitle,
+        subject: first.subject,
+        score: 0,
+        maxScore: 10,
+        part1Score: 0,
+        part2Score: 0,
+        part3Score: 0,
+        correctCount: 0,
+        totalCount: groupItems.length,
+        durationSeconds: 0,
+        createdAt:
+          (first.updatedAt as { seconds: number; nanoseconds: number } | undefined) || null,
+        hasDetailedAnswers: false,
+        wrongDetails: groupItems
+          .sort((a, b) => a.questionOrder - b.questionOrder)
+          .map(convertLegacyWrongQuestionToDetail),
+        totalObjectiveQuestions: groupItems.length,
+        missingQuestionsReason: null,
+      });
+    }
+  }
+
+  records.sort((a, b) => toEpochMs(b.createdAt) - toEpochMs(a.createdAt));
+
+  return {
+    records,
+    questionsCache,
+    studentCount: allStudentUids.size,
+    legacyWrongQuestionsTotal,
+  };
+}
+
+export interface BackfillMistakesSummary {
+  scannedRecords: number;
+  regradedRecords: number;
+  createdWrongQuestions: number;
+  updatedWrongQuestions: number;
+}
+
+export async function backfillHistoricalStudentMistakes(
+  adminUser: User,
+  records: AdminStudentAttemptDetail[],
+  questionsCache: Record<string, ExamQuestion[]>,
+  knownExams: Exam[],
+): Promise<BackfillMistakesSummary> {
+  if (!isUserAdmin(adminUser)) {
+    throw new Error('Chỉ tài khoản Admin mới có quyền cập nhật dữ liệu quá khứ.');
+  }
+
+  let scannedRecords = 0;
+  let regradedRecords = 0;
+  let createdWrongQuestions = 0;
+  let updatedWrongQuestions = 0;
+
+  const examByTitle = new Map<string, Exam>();
+  const examById = new Map<string, Exam>();
+  for (const ex of knownExams) {
+    examById.set(ex.id, ex);
+    examByTitle.set(ex.title.trim().toLowerCase(), ex);
+  }
+
+  for (const rec of records) {
+    if (rec.id.startsWith('legacy_') || !rec.rawAnswersSummary) continue;
+    scannedRecords += 1;
+
+    let parsedAnswers: StudentAnswersMap | null = null;
+    try {
+      const parsed = JSON.parse(rec.rawAnswersSummary) as StudentAnswersMap;
+      if (parsed && typeof parsed === 'object') parsedAnswers = parsed;
+    } catch {
+      parsedAnswers = null;
+    }
+    if (!parsedAnswers) continue;
+
+    let questions: ExamQuestion[] = [];
+    let format: ExamFormat | undefined;
+
+    if (rec.source === 'classroom' && rec.classId && rec.assignmentId) {
+      questions = questionsCache[`asg:${rec.classId}:${rec.assignmentId}`] || [];
+    }
+    if (questions.length === 0 && rec.sourceExamId) {
+      questions = questionsCache[`exam:${rec.sourceExamId}`] || [];
+      format = examById.get(rec.sourceExamId)?.examFormat;
+    }
+    if (questions.length === 0) {
+      questions = questionsCache[`exam:${rec.examId}`] || [];
+      format = examById.get(rec.examId)?.examFormat;
+    }
+    if (questions.length === 0) {
+      const byTitle = examByTitle.get(rec.examTitle.trim().toLowerCase());
+      if (byTitle) {
+        questions = questionsCache[`exam:${byTitle.id}`] || [];
+        format = byTitle.examFormat;
+      }
+    }
+    if (questions.length === 0) continue;
+
+    const { wrongDetails, grading } = buildWrongQuestionDetailsFromAnswers(
+      questions,
+      parsedAnswers,
+      format,
+    );
+
+    const safeMaxScore = Math.max(1, Math.min(100, Number(grading.maxScore || 1)));
+    const safeScore = Math.max(0, Math.min(100, Number(grading.totalScore || 0)));
+
+    const needsRegradeUpdate =
+      Math.abs(rec.score - safeScore) > 0.01 ||
+      Math.abs(rec.maxScore - safeMaxScore) > 0.01 ||
+      rec.correctCount !== grading.correctCount ||
+      rec.totalCount !== grading.totalCount;
+
+    if (needsRegradeUpdate) {
+      try {
+        const targetRef =
+          rec.recordKind === 'submission' && rec.classId
+            ? doc(db, 'classrooms', rec.classId, 'submissions', rec.id)
+            : doc(db, 'users', rec.studentUid, 'attempts', rec.id);
+        await updateDoc(targetRef, {
+          score: safeScore,
+          maxScore: safeMaxScore,
+          part1Score: grading.part1Score,
+          part2Score: grading.part2Score,
+          part3Score: grading.part3Score,
+          correctCount: grading.correctCount,
+          totalCount: grading.totalCount,
+          answersSummary: serializeAnswersSummary(parsedAnswers),
+        });
+        regradedRecords += 1;
+      } catch (err) {
+        console.warn('Backfill regrade skipped for', rec.id, err);
+      }
+    }
+
+    // Backfill wrongQuestions in users/{studentUid}/wrongQuestions
+    for (const wd of wrongDetails.slice(0, 45)) {
+      const itemId = sanitizeId(`${rec.examId}_q${wd.order}`);
+      const itemRef = doc(db, 'users', rec.studentUid, 'wrongQuestions', itemId);
+      try {
+        const existingSnap = await getDoc(itemRef);
+        const safeOptions = (wd.options || []).slice(0, 4).map((o) => ({
+          key: o.key,
+          text: (o.text || '').slice(0, 1500),
+        }));
+        const safeStatements = (wd.statements || []).slice(0, 4).map((s) => ({
+          id: s.id,
+          text: (s.text || '').slice(0, 1500),
+          isTrue: Boolean(s.isTrue),
+        }));
+        const studentAnsText = wd.studentAnswerSummary.slice(0, 300);
+
+        if (!existingSnap.exists()) {
+          const createPayload: Record<string, unknown> = {
+            ownerId: rec.studentUid,
+            examId: sanitizeId(rec.examId),
+            examTitle: rec.examTitle.slice(0, 200),
+            subject: rec.subject.slice(0, 60),
+            questionOrder: wd.order,
+            type: wd.type,
+            stem: wd.stem.slice(0, 6000),
+            options: safeOptions,
+            statements: safeStatements,
+            studentAnswer: studentAnsText,
+            mastered: false,
+            reviewCount: 0,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          };
+          if (wd.imageUrl && wd.imageUrl.length <= 350000) createPayload.imageUrl = wd.imageUrl;
+          if (wd.correctOption) createPayload.correctOption = wd.correctOption.slice(0, 4);
+          if (wd.shortAnswer) createPayload.shortAnswer = wd.shortAnswer.slice(0, 12);
+          if (wd.explanation) createPayload.explanation = wd.explanation.slice(0, 4000);
+          if (wd.explanationImageUrl && wd.explanationImageUrl.length <= 350000) {
+            createPayload.explanationImageUrl = wd.explanationImageUrl;
+          }
+          if (wd.topic) createPayload.topic = wd.topic.slice(0, 120);
+          await setDoc(itemRef, createPayload);
+          createdWrongQuestions += 1;
+        } else {
+          const existingData = existingSnap.data() as WrongQuestionRecord;
+          const patchPayload: Record<string, unknown> = {
+            examTitle: rec.examTitle.slice(0, 200),
+            subject: rec.subject.slice(0, 60),
+            type: wd.type,
+            stem: wd.stem.slice(0, 6000),
+            options: safeOptions,
+            statements: safeStatements,
+            studentAnswer: studentAnsText,
+            updatedAt: serverTimestamp(),
+          };
+          if (wd.imageUrl && wd.imageUrl.length <= 350000) patchPayload.imageUrl = wd.imageUrl;
+          if (wd.correctOption) patchPayload.correctOption = wd.correctOption.slice(0, 4);
+          if (wd.shortAnswer) patchPayload.shortAnswer = wd.shortAnswer.slice(0, 12);
+          if (wd.explanation) patchPayload.explanation = wd.explanation.slice(0, 4000);
+          if (wd.explanationImageUrl && wd.explanationImageUrl.length <= 350000) {
+            patchPayload.explanationImageUrl = wd.explanationImageUrl;
+          }
+          if (wd.topic) patchPayload.topic = wd.topic.slice(0, 120);
+
+          const needsSync =
+            existingData.studentAnswer !== studentAnsText ||
+            existingData.stem !== patchPayload.stem ||
+            (patchPayload.explanation && existingData.explanation !== patchPayload.explanation);
+          if (needsSync) {
+            await updateDoc(itemRef, patchPayload);
+            updatedWrongQuestions += 1;
+          }
+        }
+      } catch (err) {
+        console.warn('WrongQuestion backfill skipped for', itemId, err);
+      }
+    }
+  }
+
+  return {
+    scannedRecords,
+    regradedRecords,
+    createdWrongQuestions,
+    updatedWrongQuestions,
+  };
+}
+
 
 

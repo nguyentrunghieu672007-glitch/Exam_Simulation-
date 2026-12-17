@@ -65,6 +65,7 @@ export interface Exam {
   pdfUrl?: string;
   pdfFileName?: string;
   showScoreToStudent?: boolean;
+  showExplanationToStudent?: boolean;
   classId?: string;
   assignmentId?: string;
   questions?: ExamQuestion[];
@@ -244,10 +245,65 @@ export interface WrongQuestionRecord {
   explanation?: string;
   explanationImageUrl?: string;
   topic?: string;
+  studentAnswer?: string;
   mastered: boolean;
   reviewCount: number;
   createdAt?: unknown;
   updatedAt?: unknown;
+}
+
+export type AdminStudentWorkSource = 'classroom' | 'library';
+
+export interface AdminWrongQuestionDetail {
+  questionId: string;
+  order: number;
+  part: ExamPart;
+  type: QuestionType;
+  stem: string;
+  imageUrl?: string;
+  options: McqOption[];
+  correctOption?: string;
+  statements: TrueFalseStatement[];
+  shortAnswer?: string;
+  explanation?: string;
+  explanationImageUrl?: string;
+  topic?: string;
+  studentAnswerSummary: string;
+  correctAnswerSummary: string;
+  studentAnswerObj?: StudentQuestionAnswer;
+  earnedPoints: number;
+  maxPoints: number;
+  isPartial: boolean;
+  fromLegacyBank?: boolean;
+}
+
+export interface AdminStudentAttemptDetail {
+  id: string;
+  recordKind: 'submission' | 'attempt';
+  source: AdminStudentWorkSource;
+  studentUid: string;
+  studentName: string;
+  classId?: string;
+  className?: string;
+  assignmentId?: string;
+  examId: string;
+  sourceExamId?: string;
+  examTitle: string;
+  subject: string;
+  score: number;
+  maxScore: number;
+  part1Score: number;
+  part2Score: number;
+  part3Score: number;
+  correctCount: number;
+  totalCount: number;
+  durationSeconds: number;
+  createdAt?: { seconds: number; nanoseconds: number } | Date | null;
+  hasDetailedAnswers: boolean;
+  wrongDetails: AdminWrongQuestionDetail[];
+  totalObjectiveQuestions: number;
+  missingQuestionsReason?: 'no_answers_summary' | 'exam_not_found' | null;
+  rawAnswersSummary?: string;
 }
 
 export interface UploadedExamPage {

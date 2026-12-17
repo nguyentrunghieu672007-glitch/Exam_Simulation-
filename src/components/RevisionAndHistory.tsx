@@ -220,7 +220,12 @@ export const RevisionBankView: React.FC<RevisionBankProps> = ({
 
                 {isRevealed && (
                   <div className="space-y-3">
-                    <div className="bg-emerald-50/70 border border-emerald-200 rounded-lg px-4 py-3 text-sm text-emerald-950">
+                    <div className="bg-emerald-50/70 border border-emerald-200 rounded-lg px-4 py-3 text-sm text-emerald-950 space-y-1">
+                      {item.studentAnswer && (
+                        <div className="text-xs text-red-700 font-medium">
+                          Bài làm trước đây: <span className="font-mono-code">{item.studentAnswer}</span>
+                        </div>
+                      )}
                       {item.type === 'mcq' && (
                         <div className="font-semibold">
                           Đáp án chính xác:{' '}

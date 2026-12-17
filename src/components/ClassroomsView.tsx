@@ -26,7 +26,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { formatFirestoreUiError } from '../firebase';
+import { formatFirestoreUiError, isUserAdmin } from '../firebase';
 import { MathText } from './MathText';
 import { ScoreProgressChart } from './ScoreProgressChart';
 import {
@@ -46,6 +46,7 @@ import {
   removeClassMember,
   requestJoinClassByCode,
   revokePendingInvite,
+  updateClassAssignmentExplanationVisibility,
   updateClassAssignmentScoreVisibility,
 } from '../services/firestoreService';
 import type {
@@ -113,11 +114,14 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
   const [addingEmails, setAddingEmails] = useState(false);
   const [selectedExamToAssign, setSelectedExamToAssign] = useState<string>('');
   const [assignDueLabel, setAssignDueLabel] = useState('');
+  const [assignShowScore, setAssignShowScore] = useState(true);
+  const [assignShowExplanation, setAssignShowExplanation] = useState(true);
   const [assigningExam, setAssigningExam] = useState(false);
   const [scoreFilterAssignmentId, setScoreFilterAssignmentId] = useState<string>('all');
   const [selectedProgressStudentUid, setSelectedProgressStudentUid] = useState<string>('');
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [togglingScoreId, setTogglingScoreId] = useState<string | null>(null);
+  const [togglingExplanationId, setTogglingExplanationId] = useState<string | null>(null);
   const [inspectingSubmission, setInspectingSubmission] = useState<ClassSubmission | null>(null);
   const [inspectedQuestionsCache, setInspectedQuestionsCache] = useState<
     Record<string, ExamQuestion[]>
@@ -162,15 +166,35 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
           setSelectedClassId(null);
         }
       } else {
-        const [enrolled, reqs] = await Promise.all([
+        const realAdmin = isUserAdmin(user);
+        const [enrolled, reqs, adminClasses] = await Promise.all([
           fetchStudentEnrolledClasses(user.uid),
           fetchStudentJoinRequests(user.uid),
+          realAdmin ? fetchTeacherClassrooms() : Promise.resolve([]),
         ]);
-        setEnrolledClasses(enrolled);
+
+        const mergedClasses: StudentEnrolledClass[] = [...enrolled];
+        const existingIds = new Set(enrolled.map((c) => c.classId));
+        for (const cls of adminClasses) {
+          if (existingIds.has(cls.id)) continue;
+          mergedClasses.push({
+            id: cls.id,
+            classId: cls.id,
+            className: cls.name,
+            subject: cls.subject,
+            grade: cls.grade,
+            joinCode: cls.joinCode,
+            teacherId: cls.teacherId,
+            teacherName: cls.teacherName,
+            studentUid: user.uid,
+          });
+        }
+
+        setEnrolledClasses(mergedClasses);
         setStudentJoinRequests(reqs);
-        if (enrolled.length > 0) {
+        if (mergedClasses.length > 0) {
           setSelectedStudentClassId((prev) =>
-            prev && enrolled.some((c) => c.classId === prev) ? prev : enrolled[0].classId,
+            prev && mergedClasses.some((c) => c.classId === prev) ? prev : mergedClasses[0].classId,
           );
         } else {
           setSelectedStudentClassId(null);
@@ -715,6 +739,13 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                                       {asg.title}
                                     </div>
 
+                                    {asg.showExplanationToStudent === false && (
+                                      <div className="text-xs text-slate-500 flex items-center gap-1.5">
+                                        <EyeOff className="w-3.5 h-3.5 shrink-0" />
+                                        <span>Giáo viên đang ẩn lời giải chi tiết cho đề này</span>
+                                      </div>
+                                    )}
+
                                     {myBest &&
                                       (canShowScore ? (
                                         <div className="text-xs font-medium text-emerald-700 flex items-center gap-1.5 tabular-nums">
@@ -876,6 +907,8 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
         classroom: selectedClassroom,
         sourceExam,
         dueDateLabel: assignDueLabel,
+        showScoreToStudent: assignShowScore,
+        showExplanationToStudent: assignShowExplanation,
       });
       setAssignDueLabel('');
       await Promise.all([loadTeacherRoster(selectedClassroom.id), loadOverview()]);
@@ -906,9 +939,35 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
     }
   };
 
-  const handleInspectSubmission = async (sub: ClassSubmission) => {
+  const handleToggleAssignmentExplanationVisibility = async (asg: ClassAssignment) => {
+    if (!selectedClassroom) return;
+    const nextVisible = !(asg.showExplanationToStudent !== false);
+    setTogglingExplanationId(asg.id);
+    try {
+      await updateClassAssignmentExplanationVisibility(
+        selectedClassroom.id,
+        asg.id,
+        nextVisible,
+      );
+      await loadTeacherRoster(selectedClassroom.id);
+      onNotify(
+        nextVisible
+          ? `Đã bật hiển thị lời giải chi tiết cho học sinh ở đề "${asg.title}".`
+          : `Đã tắt hiển thị lời giải chi tiết với học sinh ở đề "${asg.title}".`,
+      );
+    } catch (err) {
+      onNotify(formatFirestoreUiError(err, 'Không thể cập nhật chế độ hiển thị lời giải chi tiết.'));
+    } finally {
+      setTogglingExplanationId(null);
+    }
+  };
+
+  const handleInspectSubmission = async (
+    sub: ClassSubmission,
+    initialFilter: 'all' | 'wrong' | 'correct' = 'all',
+  ) => {
     setInspectingSubmission(sub);
-    setInspectFilter('all');
+    setInspectFilter(initialFilter);
     setInspectLoadError(null);
 
     if (inspectedQuestionsCache[sub.assignmentId]) {
@@ -1270,6 +1329,27 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                               {assigningExam ? 'Đang giao...' : 'Giao đề cho lớp'}
                             </button>
                           </div>
+
+                          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-1 border-t border-slate-200/70">
+                            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer select-none">
+                              <input
+                                type="checkbox"
+                                checked={assignShowScore}
+                                onChange={(e) => setAssignShowScore(e.target.checked)}
+                                className="rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                              />
+                              <span>Cho phép học sinh xem điểm ngay sau khi nộp</span>
+                            </label>
+                            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer select-none">
+                              <input
+                                type="checkbox"
+                                checked={assignShowExplanation}
+                                onChange={(e) => setAssignShowExplanation(e.target.checked)}
+                                className="rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                              />
+                              <span>Cho phép hiện lời giải chi tiết sau khi nộp bài</span>
+                            </label>
+                          </div>
                         </form>
 
                         {rosterAssignments.length === 0 ? (
@@ -1281,6 +1361,7 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                             {rosterAssignments.map((asg) => {
                               const safePdf = getSafePdfHref(asg.pdfUrl);
                               const canShowScore = asg.showScoreToStudent !== false;
+                              const canShowExplanation = asg.showExplanationToStudent !== false;
                               return (
                                 <div
                                   key={asg.id}
@@ -1344,6 +1425,24 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                                         <EyeOff className="w-3.5 h-3.5" />
                                       )}
                                       <span>{canShowScore ? 'Đang hiện điểm HS' : 'Đang ẩn điểm HS'}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={togglingExplanationId === asg.id}
+                                      onClick={() => handleToggleAssignmentExplanationVisibility(asg)}
+                                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+                                        canShowExplanation
+                                          ? 'border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100'
+                                          : 'border-slate-200 bg-slate-100 text-slate-600 hover:bg-slate-200'
+                                      }`}
+                                      title="Bấm để cho phép hoặc không cho phép học sinh xem lời giải chi tiết sau khi nộp bài"
+                                    >
+                                      {canShowExplanation ? (
+                                        <BookOpen className="w-3.5 h-3.5" />
+                                      ) : (
+                                        <EyeOff className="w-3.5 h-3.5" />
+                                      )}
+                                      <span>{canShowExplanation ? 'Hiện lời giải' : 'Ẩn lời giải'}</span>
                                     </button>
                                     <button
                                       type="button"
@@ -1719,15 +1818,25 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                                             {formatDate(s.createdAt)}
                                           </td>
                                           <td className="py-3 px-3.5 text-right">
-                                            <button
-                                              type="button"
-                                              onClick={() => handleInspectSubmission(s)}
-                                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap"
-                                              title="Xem chi tiết học sinh làm đúng hay sai từng câu"
-                                            >
-                                              <Eye className="w-3.5 h-3.5" />
-                                              Xem đúng/sai
-                                            </button>
+                                            <div className="inline-flex items-center justify-end gap-1.5">
+                                              <button
+                                                type="button"
+                                                onClick={() => handleInspectSubmission(s, 'wrong')}
+                                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-red-200 bg-red-50 text-xs font-semibold text-red-700 hover:bg-red-100 whitespace-nowrap"
+                                                title="Xem nhanh các câu học sinh làm sai"
+                                              >
+                                                Câu sai
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() => handleInspectSubmission(s, 'all')}
+                                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-800 hover:bg-blue-100 whitespace-nowrap"
+                                                title="Xem chi tiết học sinh làm đúng hay sai từng câu"
+                                              >
+                                                <Eye className="w-3.5 h-3.5" />
+                                                Xem chi tiết
+                                              </button>
+                                            </div>
                                           </td>
                                         </tr>
                                       ))}
