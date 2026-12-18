@@ -28,7 +28,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { isUserAdmin } from '../firebase';
+import { formatFirestoreUiError, isUserAdmin } from '../firebase';
 import {
   deleteTeacherAnswerAsset,
   fetchTeacherAnswerAsset,
@@ -166,9 +166,10 @@ export const AdminExamDetailModal: React.FC<AdminExamDetailModalProps> = ({
       .catch((err) => {
         if (!cancelled) {
           setTeacherAssetError(
-            err instanceof Error
-              ? err.message
-              : 'Không thể tải file đáp án giảng viên (kiểm tra kết nối hoặc quyền Firestore).',
+            formatFirestoreUiError(
+              err,
+              'Không thể tải file đáp án giảng viên (kiểm tra kết nối hoặc quyền Firestore).',
+            ),
           );
         }
       })
@@ -251,7 +252,7 @@ export const AdminExamDetailModal: React.FC<AdminExamDetailModalProps> = ({
       );
     } catch (err) {
       setTeacherAssetError(
-        err instanceof Error ? err.message : 'Không thể tải lên file đáp án giảng viên.',
+        formatFirestoreUiError(err, 'Không thể tải lên file đáp án giảng viên.'),
       );
     } finally {
       setSavingTeacherAsset(false);
@@ -297,7 +298,7 @@ export const AdminExamDetailModal: React.FC<AdminExamDetailModalProps> = ({
       setTeacherAssetNotice('Đã gắn đường dẫn file đáp án giảng viên (chỉ Admin xem thấy).');
     } catch (err) {
       setTeacherAssetError(
-        err instanceof Error ? err.message : 'Không thể lưu đường dẫn file đáp án giảng viên.',
+        formatFirestoreUiError(err, 'Không thể lưu đường dẫn file đáp án giảng viên.'),
       );
     } finally {
       setSavingTeacherAsset(false);
@@ -316,7 +317,7 @@ export const AdminExamDetailModal: React.FC<AdminExamDetailModalProps> = ({
       setTeacherAssetNotice('Đã gỡ file đáp án giảng viên khỏi đề thi này.');
     } catch (err) {
       setTeacherAssetError(
-        err instanceof Error ? err.message : 'Không thể xóa file đáp án giảng viên.',
+        formatFirestoreUiError(err, 'Không thể xóa file đáp án giảng viên.'),
       );
     } finally {
       setSavingTeacherAsset(false);
@@ -905,9 +906,9 @@ export const AdminExamDetailModal: React.FC<AdminExamDetailModalProps> = ({
               </div>
 
               {teacherAssetError && (
-                <div className="p-3.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4 shrink-0" />
-                  <span>{teacherAssetError}</span>
+                <div className="p-3.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex items-start gap-2 overflow-hidden">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span className="min-w-0 flex-1 break-words leading-relaxed">{teacherAssetError}</span>
                 </div>
               )}
 

@@ -27,7 +27,7 @@ import {
   Upload,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
-import { isUserAdmin } from '../firebase';
+import { formatFirestoreUiError, isUserAdmin } from '../firebase';
 import {
   deleteTeacherAnswerAsset,
   fetchExamQuestions,
@@ -305,8 +305,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     } catch (err) {
       setAnswerLoadError((prev) => ({
         ...prev,
-        [exam.id]:
-          err instanceof Error ? err.message : 'Không thể tải danh sách đáp án của đề này.',
+        [exam.id]: formatFirestoreUiError(err, 'Không thể tải danh sách đáp án của đề này.'),
       }));
     } finally {
       setLoadingAnswerExamId((cur) => (cur === exam.id ? null : cur));
@@ -326,9 +325,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
       setCachedExamQuestions((prev) => ({ ...prev, [exam.id]: qs }));
       setDetailModalExam({ exam, questions: qs });
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Không thể mở chi tiết đề thi này.',
-      );
+      setErrorMsg(formatFirestoreUiError(err, 'Không thể mở chi tiết đề thi này.'));
     } finally {
       setLoadingDetailExamId((cur) => (cur === exam.id ? null : cur));
     }
@@ -700,7 +697,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
       );
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : 'Không thể tải lên file đáp án giảng viên.',
+        formatFirestoreUiError(err, 'Không thể tải lên file đáp án giảng viên.'),
       );
     } finally {
       setUploadingTeacherFile(false);
@@ -1063,7 +1060,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
 
       onExamSaved(id, saveAsPersonal, regradeInfo);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Lỗi khi lưu đề thi.');
+      setErrorMsg(formatFirestoreUiError(err, 'Lỗi khi lưu đề thi.'));
     } finally {
       setIsSaving(false);
     }
@@ -1540,9 +1537,9 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
 
         {/* Clean Status & Error Feedback */}
         {errorMsg && (
-          <div className="p-3.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 shrink-0" />
-            <span>{errorMsg}</span>
+          <div className="p-3.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex items-start gap-2 overflow-hidden">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span className="min-w-0 flex-1 break-words leading-relaxed">{errorMsg}</span>
           </div>
         )}
 

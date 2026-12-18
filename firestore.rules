@@ -74,8 +74,8 @@ service cloud.firestore {
           && request.resource.data.createdAt == request.time
           && request.resource.data.updatedAt == request.time;
         allow update: if isSignedIn() && request.auth.uid == uid
-          && request.resource.data.authorId == resource.data.authorId
-          && request.resource.data.createdAt == resource.data.createdAt
+          && (!('authorId' in resource.data) || request.resource.data.authorId == resource.data.authorId)
+          && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt)
           && (!('pdfUrl' in request.resource.data) || (request.resource.data.pdfUrl is string && request.resource.data.pdfUrl.size() <= 780000))
           && (!('pdfFileName' in request.resource.data) || (request.resource.data.pdfFileName is string && request.resource.data.pdfFileName.size() <= 200))
           && (!('showScoreToStudent' in request.resource.data) || request.resource.data.showScoreToStudent is bool)
@@ -93,8 +93,8 @@ service cloud.firestore {
             && request.resource.data.createdAt == request.time
             && request.resource.data.updatedAt == request.time;
           allow update: if isSignedIn() && request.auth.uid == uid
-            && request.resource.data.authorId == resource.data.authorId
-            && request.resource.data.createdAt == resource.data.createdAt
+            && (!('authorId' in resource.data) || request.resource.data.authorId == resource.data.authorId)
+            && (!('createdAt' in resource.data) || request.resource.data.createdAt == resource.data.createdAt)
             && (!('imageUrl' in request.resource.data) || (request.resource.data.imageUrl is string && request.resource.data.imageUrl.size() <= 350000))
             && (!('explanationImageUrl' in request.resource.data) || (request.resource.data.explanationImageUrl is string && request.resource.data.explanationImageUrl.size() <= 350000))
             && request.resource.data.updatedAt == request.time;

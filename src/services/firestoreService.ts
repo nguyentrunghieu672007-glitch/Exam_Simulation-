@@ -249,13 +249,14 @@ export async function saveExamWithQuestions(params: {
   const { user, examId, examMeta, questions, saveAsPersonal } = params;
   const uid = user.uid;
   const targetId = sanitizeId(examId || `exam_${Date.now()}`);
-  const isNew = !examId;
   const basePath = saveAsPersonal ? `users/${uid}/personalExams/${targetId}` : `exams/${targetId}`;
 
   try {
     const examRef = saveAsPersonal
       ? doc(db, 'users', uid, 'personalExams', targetId)
       : doc(db, 'exams', targetId);
+    const existingExamSnap = await getDoc(examRef);
+    const docExists = existingExamSnap.exists();
 
     const safePdfUrl = (examMeta.pdfUrl || '').trim().slice(0, 780000);
     const safePdfName = (examMeta.pdfFileName || '').trim().slice(0, 200);
@@ -263,7 +264,7 @@ export async function saveExamWithQuestions(params: {
     const examFormat = examMeta.examFormat || resolveExamFormat(examMeta, questions);
     const essayCount = questions.filter((q) => q.part === 'TL' || q.type === 'essay').length;
 
-    if (isNew) {
+    if (!docExists) {
       await setDoc(examRef, {
         title: examMeta.title.slice(0, 200),
         subject: examMeta.subject.slice(0, 60),
@@ -286,6 +287,7 @@ export async function saveExamWithQuestions(params: {
         updatedAt: serverTimestamp(),
       });
     } else {
+      const existingData = existingExamSnap.data() || {};
       await updateDoc(examRef, {
         title: examMeta.title.slice(0, 200),
         subject: examMeta.subject.slice(0, 60),
@@ -303,13 +305,15 @@ export async function saveExamWithQuestions(params: {
         part2Count: questions.filter((q) => q.part === 'II').length,
         part3Count: questions.filter((q) => q.part === 'III').length,
         essayCount,
+        ...(existingData.authorId ? {} : { authorId: uid }),
+        ...(existingData.createdAt ? {} : { createdAt: serverTimestamp() }),
         updatedAt: serverTimestamp(),
       });
     }
 
     const existingCreatedAt = new Map<string, unknown>();
     const existingIds = new Set<string>();
-    if (!isNew) {
+    if (docExists) {
       const prevCol = saveAsPersonal
         ? collection(db, 'users', uid, 'personalExams', targetId, 'questions')
         : collection(db, 'exams', targetId, 'questions');
@@ -383,7 +387,7 @@ export async function saveExamWithQuestions(params: {
       await batch.commit();
     }
 
-    if (!isNew) {
+    if (docExists) {
       const removedIds = Array.from(existingIds).filter((id) => !nextIds.has(id));
       for (let offset = 0; offset < removedIds.length; offset += 40) {
         const chunk = removedIds.slice(offset, offset + 40);
@@ -3207,6 +3211,19 @@ export async function fetchTeacherAnswerAsset(
   }
 }
 
+function clampUtf8(input: string, maxBytes: number): string {
+  let result = '';
+  let bytes = 0;
+  for (const ch of input) {
+    const code = ch.codePointAt(0) || 0;
+    const charBytes = code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4;
+    if (bytes + charBytes > maxBytes) break;
+    result += ch;
+    bytes += charBytes;
+  }
+  return result;
+}
+
 export async function saveTeacherAnswerAsset(
   user: User,
   exam: Pick<Exam, 'id' | 'isPersonal' | 'isSample'>,
@@ -3218,9 +3235,10 @@ export async function saveTeacherAnswerAsset(
   if (exam.isSample) return;
   const { path, ref } = getTeacherAnswerAssetDocInfo(user, exam);
   try {
+    const cleanFileName = clampUtf8((asset.fileName || 'dap-an-giang-vien').trim(), 190) || 'dap-an-giang-vien';
     await setDoc(ref, {
       fileUrl: asset.fileUrl.trim().slice(0, 895000),
-      fileName: (asset.fileName || 'dap-an-giang-vien').trim().slice(0, 200),
+      fileName: cleanFileName,
       mimeType: (asset.mimeType || 'application/pdf').trim().slice(0, 140),
       updatedBy: user.uid,
       updatedAt: serverTimestamp(),
