@@ -110,45 +110,54 @@ const LATEX_QUICK_SNIPPETS: Array<{ label: string; snippet: string }> = [
 ];
 
 const SAMPLE_LATEX_BY_FORMAT: Record<ExamFormat, string> = {
-  thpt_2025: `% Mẫu đề chuẩn THPT 2025 (3 phần: Trắc nghiệm ABCD · Đúng/Sai · Trả lời ngắn)
+  thpt_2025: `% Mẫu đề chuẩn THPT 2025 (kèm sẵn đáp án \\True, \\shortans và lời giải \\loigiai{...})
 \\begin{ex}
 Cho hàm số $y = \\dfrac{2x-1}{x+1}$. Tiệm cận đứng của đồ thị hàm số là đường thẳng có phương trình:
 \\choice
-{$x = -1$}
+{\\True $x = -1$}
 {$x = 2$}
 {$y = 2$}
 {$y = -1$}
+\\loigiai{Mẫu thức $x + 1 = 0 \\Leftrightarrow x = -1$. Khi $x \\to -1^+$ thì $y \\to -\\infty$ nên tiệm cận đứng là $x = -1$.}
 \\end{ex}
 
 \\begin{ex}
 Cho hình chóp $S.ABCD$ có đáy $ABCD$ là hình vuông cạnh $a$, $SA \\perp (ABCD)$ và $SA = a\\sqrt{3}$. Xét tính đúng sai của các mệnh đề sau:
 \\choiceTF
-{$BC \\perp (SAB)$}
-{Thể tích khối chóp $S.ABCD$ bằng $\\dfrac{a^3\\sqrt{3}}{3}$}
+{\\True $BC \\perp (SAB)$}
+{\\True Thể tích khối chóp $S.ABCD$ bằng $\\dfrac{a^3\\sqrt{3}}{3}$}
 {Góc giữa $SC$ và mặt phẳng $(ABCD)$ bằng $45^\\circ$}
 {Khoảng cách từ $A$ đến mặt phẳng $(SBC)$ bằng $\\dfrac{a}{2}$}
+\\loigiai{a) Đúng vì $BC \\perp AB$ và $BC \\perp SA$.
+b) Đúng vì $V = \\dfrac{1}{3}a^2\\cdot a\\sqrt{3} = \\dfrac{a^3\\sqrt{3}}{3}$.
+c) Sai vì $\\tan \\widehat{SCA} = \\dfrac{SA}{AC} = \\dfrac{\\sqrt{3}}{\\sqrt{2}} \\neq 1$.
+d) Sai vì $d(A,(SBC)) = \\dfrac{a\\sqrt{3}}{2}$.}
 \\end{ex}
 
 \\begin{ex}
 Tính tích phân $I = \\int_0^2 (3x^2 + 2x)\\,dx$.
+\\shortans{12}
+\\loigiai{$I = \\left.(x^3 + x^2)\\right|_0^2 = (8 + 4) - 0 = 12$.}
 \\end{ex}`,
-  full_mcq: `% Mẫu đề Full Trắc nghiệm 4 lựa chọn A/B/C/D
+  full_mcq: `% Mẫu đề Full Trắc nghiệm (kèm sẵn đáp án \\True và lời giải \\loigiai{...})
 \\begin{ex}
 Đạo hàm của hàm số $y = e^{2x}$ là:
 \\choice
-{$2e^{2x}$}
+{\\True $2e^{2x}$}
 {$e^{2x}$}
 {$\\dfrac{1}{2}e^{2x}$}
 {$2xe^{2x-1}$}
+\\loigiai{Áp dụng công thức $(e^u)' = u'e^u$, ta có $y' = (2x)'e^{2x} = 2e^{2x}$.}
 \\end{ex}
 
 \\begin{ex}
 Tập nghiệm của bất phương trình $\\log_2(x - 1) < 3$ là:
 \\choice
-{$(1; 9)$}
+{\\True $(1; 9)$}
 {$(-\\infty; 9)$}
 {$(1; 7)$}
 {$(9; +\\infty)$}
+\\loigiai{Điều kiện: $x > 1$. Bất phương trình tương đương $x - 1 < 2^3 = 8 \\Leftrightarrow x < 9$. Vậy $S = (1; 9)$.}
 \\end{ex}`,
   full_essay: `% Mẫu đề Full Tự luận (dùng \\begin{bt}...\\end{bt} hoặc Bài 1:, Bài 2:... kèm \\loigiai{...})
 \\begin{bt}
@@ -163,15 +172,16 @@ Tính tích phân $I = \\int_0^1 x e^x\\,dx$.
 \\loigiai{Đặt $u = x, dv = e^x dx \\Rightarrow du = dx, v = e^x$.
 Khi đó $I = \\left.x e^x\\right|_0^1 - \\int_0^1 e^x\\,dx = e - (e - 1) = 1$.}
 \\end{bt}`,
-  mixed: `% Mẫu đề Hỗn hợp (Trắc nghiệm + Tự luận)
+  mixed: `% Mẫu đề Hỗn hợp (Trắc nghiệm + Tự luận, kèm sẵn đáp án & lời giải)
 PHẦN I
 \\begin{ex}
 Cho cấp số cộng $(u_n)$ với $u_1 = 2$ và công sai $d = 3$. Giá trị của $u_4$ bằng:
 \\choice
-{$11$}
+{\\True $11$}
 {$8$}
 {$14$}
 {$5$}
+\\loigiai{$u_4 = u_1 + 3d = 2 + 3\\cdot 3 = 11$.}
 \\end{ex}
 
 PHẦN TỰ LUẬN
@@ -567,8 +577,15 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     }
     const shouldAppend = appendOnParse && questions.length > 0;
     normalizeParsedIntoQuestions(parsed, shouldAppend);
+    const detectedAnsCount = parsed.questions.filter(
+      (q) =>
+        Boolean(q.correctOption) ||
+        Boolean(q.shortAnswer?.trim()) ||
+        (q.type === 'true_false' && Boolean(q.statements?.some((s) => s.isTrue))),
+    ).length;
+    const detectedSolCount = parsed.questions.filter((q) => Boolean(q.explanation?.trim())).length;
     setParseStatusMsg(
-      `${shouldAppend ? 'Đã nối thêm' : 'Đã tạo'} ${parsed.questions.length} câu hỏi theo form ${getExamFormatLabel(examFormat)}. Hãy chỉnh đáp án, thang điểm và lời giải ở bên dưới.`,
+      `${shouldAppend ? 'Đã nối thêm' : 'Đã tạo'} ${parsed.questions.length} câu hỏi theo form ${getExamFormatLabel(examFormat)} (đã nhận diện sẵn ${detectedAnsCount}/${parsed.questions.length} đáp án · ${detectedSolCount}/${parsed.questions.length} lời giải từ mã). Phần thêm/sửa đáp án và lời giải bên dưới chỉ là tùy chọn.`,
     );
   };
 
@@ -1475,15 +1492,15 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="text-xs font-semibold text-slate-700">
               {examFormat === 'full_essay'
-                ? 'Mã nguồn đề tự luận LaTeX (\\begin{bt}...\\end{bt}, Bài 1:..., kèm \\loigiai{...})'
+                ? 'Mã nguồn đề tự luận LaTeX (\\begin{bt}...\\end{bt}, Bài 1:..., kèm \\loigiai{...} / Lời giải:...)'
                 : examFormat === 'full_mcq'
                   ? 'Mã nguồn đề Full Trắc nghiệm LaTeX (\\begin{ex}...\\choice...\\end{ex})'
                   : examFormat === 'mixed'
                     ? 'Mã nguồn đề Hỗn hợp LaTeX (PHẦN I trắc nghiệm · PHẦN TỰ LUẬN \\begin{bt}...\\end{bt})'
-                    : 'Mã nguồn đề thi LaTeX (\\begin{ex} ... \\choice / \\choiceTF ... \\end{ex})'}
+                    : 'Mã nguồn đề thi LaTeX (\\begin{ex} ... \\choice / \\choiceTF / \\shortans ... \\loigiai{...} \\end{ex})'}
             </label>
             <span className="text-xs text-slate-500">
-              Chỉ cần dán đề bài &amp; lựa chọn; đáp án, ảnh minh họa và lời giải LaTeX chỉnh ở bên dưới
+              Có thể ghi sẵn đáp án (<span className="font-mono-code">\True</span>, <span className="font-mono-code">\shortans&#123;...&#125;</span>, <span className="font-mono-code">Đáp án:...</span>) &amp; lời giải (<span className="font-mono-code">\loigiai&#123;...&#125;</span>, <span className="font-mono-code">Lời giải:...</span>) ngay trong mã; phần bên dưới là tùy chọn.
             </span>
           </div>
 
@@ -1493,8 +1510,8 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
             rows={8}
             placeholder={
               examFormat === 'full_essay'
-                ? 'Dán đề tự luận (\\begin{bt}...\\end{bt} hoặc Bài 1: ... Bài 2: ...) vào đây...'
-                : 'Dán mã nguồn LaTeX của đề thi vào đây (\\begin{ex} ... \\choice ... \\end{ex})...'
+                ? 'Dán đề tự luận (\\begin{bt}...\\loigiai{...}\\end{bt} hoặc Bài 1: ... Lời giải: ...) vào đây...'
+                : 'Dán mã LaTeX đề thi vào đây — hỗ trợ ghi sẵn đáp án (\\True, \\shortans{...}, \\dapso{...}, Đáp án: A) và lời giải chi tiết (\\loigiai{...}, Lời giải: ...) ngay trong từng câu...'
             }
             className="w-full rounded-xl border border-slate-300 bg-slate-50/50 focus:bg-white p-4 font-mono-code text-xs sm:text-sm text-slate-800 leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-600 transition-colors"
           />
@@ -1625,7 +1642,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
               }`}
             >
               <KeyRound className="w-3.5 h-3.5 text-blue-700" />
-              Nạp bảng đáp án
+              Nạp bảng đáp án (tùy chọn)
             </button>
 
             <button
@@ -1641,7 +1658,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
               }`}
             >
               <BookOpen className="w-3.5 h-3.5 text-blue-700" />
-              Dán hàng loạt lời giải
+              Dán hàng loạt lời giải (tùy chọn)
             </button>
 
             <button
@@ -1685,10 +1702,10 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-display font-bold text-slate-900">
-                  Nạp bảng đáp án nhanh
+                  Nạp bảng đáp án nhanh (Tùy chọn)
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Hỗ trợ dán bảng đáp án từ Word/Excel (hàng ngang hoặc cột), dạng chữ (<span className="font-mono-code">1.A 2.B · 1A 2B · ABCDABCD</span>), Đúng/Sai (<span className="font-mono-code">1. Đ-S-Đ-Đ · 1. Đ S Đ S · 1a) Đúng...</span>) và Trả lời ngắn (<span className="font-mono-code">1. -1,5</span>).
+                  Chỉ cần dùng nếu trong mã LaTeX ở trên chưa ghi sẵn đáp án (<span className="font-mono-code">\True</span> / <span className="font-mono-code">\shortans</span>). Hỗ trợ dán bảng đáp án từ Word/Excel (<span className="font-mono-code">1.A 2.B · 1A 2B · ABCDABCD</span>), Đúng/Sai (<span className="font-mono-code">1. Đ-S-Đ-Đ</span>) và Trả lời ngắn (<span className="font-mono-code">1. -1,5</span>).
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1752,10 +1769,10 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-display font-bold text-slate-900">
-                  Dán hàng loạt lời giải LaTeX cho các câu
+                  Dán hàng loạt lời giải LaTeX (Tùy chọn)
                 </h3>
                 <p className="text-xs text-slate-600">
-                  Dán lời giải theo định dạng <span className="font-mono-code">Câu 1: ... Câu 2: ...</span> hoặc các khối <span className="font-mono-code">\loigiai&#123;...&#125;</span> để tự động điền vào từng câu tương ứng.
+                  Chỉ cần dùng nếu bạn chưa đặt <span className="font-mono-code">\loigiai&#123;...&#125;</span> hoặc <span className="font-mono-code">Lời giải:...</span> trực tiếp trong mã tạo đề ở trên. Hỗ trợ <span className="font-mono-code">Câu 1: ... Câu 2: ...</span> hoặc các khối <span className="font-mono-code">\loigiai&#123;...&#125;</span>.
                 </p>
               </div>
               <button

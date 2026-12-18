@@ -489,6 +489,215 @@ function findOrderedTrueFalseStatements(chunk: string): {
   return null;
 }
 
+function extractInlineSolutionFromBlock(raw: string): {
+  explanation: string;
+  cleanedSrc: string;
+} {
+  let working = raw;
+  const extractedParts: string[] = [];
+
+  // 1. \loigiai{...}, \huongdan{...}, \hd{...}, \solution{...}
+  let guard = 0;
+  while (guard < 5) {
+    guard++;
+    const cmd = extractCommandArgs(
+      working,
+      ['loigiai', 'LoiGiai', 'huongdan', 'hd', 'solution'],
+      1,
+    );
+    if (!cmd) break;
+    const cleaned = normalizeLatexFragment(
+      cmd.args[0]
+        .replace(/\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}/gi, '')
+        .replace(/\\includegraphics(?:\[[^\]]*\])?\{[^}]*\}/gi, ''),
+    );
+    if (cleaned) extractedParts.push(cleaned);
+    working = cmd.cleanedSrc;
+  }
+
+  // 2. \begin{loigiai}...\end{loigiai}, \begin{solution}...\end{solution}, \begin{huongdan}...\end{huongdan}
+  working = working.replace(
+    /\\begin\{(loigiai|solution|huongdan|proof)\}([\s\S]*?)\\end\{\1\}/gi,
+    (_m, _env: string, body: string) => {
+      const cleaned = normalizeLatexFragment(
+        body
+          .replace(/\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}/gi, '')
+          .replace(/\\includegraphics(?:\[[^\]]*\])?\{[^}]*\}/gi, ''),
+      );
+      if (cleaned) extractedParts.push(cleaned);
+      return '\n';
+    },
+  );
+
+  // 3. Inline text label: "Lời giải:", "Lời giải chi tiết:", "Hướng dẫn giải:", "Hướng dẫn chấm:", "HD:", "Giải:"
+  if (extractedParts.length === 0) {
+    const inlineSolRegex =
+      /(?:^|\n)\s*(?:\*{0,2})(?:(?:Lời\s*giải(?:\s*chi\s*tiết)?|Hướng\s*dẫn(?:\s*giải|\s*chấm)?|Giải\s*chi\s*tiết|HDG?)\s*[:.]|Giải\s*:)(?:\*{0,2})\s*([\s\S]+)$/i;
+    const match = inlineSolRegex.exec(working);
+    if (match && match.index !== undefined) {
+      const cleaned = normalizeLatexFragment(
+        match[1]
+          .replace(/\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}/gi, '')
+          .replace(/\\includegraphics(?:\[[^\]]*\])?\{[^}]*\}/gi, ''),
+      );
+      if (cleaned) extractedParts.push(cleaned);
+      working = working.slice(0, match.index).trim();
+    }
+  }
+
+  return {
+    explanation: extractedParts.join('\n\n').trim(),
+    cleanedSrc: working.trim(),
+  };
+}
+
+function cleanShortAnswerValue(raw: string): string {
+  return raw
+    .replace(/\\(?:text|mathrm|mathbf)\{([^}]*)\}/g, '$1')
+    .replace(/\$+/g, '')
+    .replace(/[–—−]/g, '-')
+    .replace(/[^0-9.,-]/g, '')
+    .slice(0, 4);
+}
+
+function extractInlineAnswerHints(
+  rawBlock: string,
+  explanation = '',
+): {
+  mcqOption?: 'A' | 'B' | 'C' | 'D';
+  tfBooleans?: [boolean, boolean, boolean, boolean];
+  shortAnswer?: string;
+  cleanedSrc: string;
+} {
+  let working = rawBlock;
+  let mcqOption: 'A' | 'B' | 'C' | 'D' | undefined;
+  let tfBooleans: [boolean, boolean, boolean, boolean] | undefined;
+  let shortAnswer: string | undefined;
+
+  const parseGenericToken = (tokenRaw: string) => {
+    const token = tokenRaw.trim();
+    if (!token) return;
+    const tf = parseTfSequenceToken(token);
+    if (tf && !tfBooleans) {
+      tfBooleans = tf;
+      return;
+    }
+    const mcqMatch = token.match(/^\(?([A-D])\)?\.?$/i);
+    if (mcqMatch && !mcqOption) {
+      mcqOption = mcqMatch[1].toUpperCase() as 'A' | 'B' | 'C' | 'D';
+      return;
+    }
+    const shortClean = cleanShortAnswerValue(token);
+    if (shortClean && /^-?\d+(?:[.,]\d+)?$/.test(shortClean) && !shortAnswer) {
+      shortAnswer = shortClean;
+    }
+  };
+
+  // 1. LaTeX commands: \shortans{...}, \shortanswer{...}, \dapso{...}, \kq{...}, \dap{...}, \dapan{...}, \key{...}, \chon{...}
+  const shortCmd = extractCommandArgs(working, ['shortans', 'shortanswer', 'dapso', 'kq'], 1);
+  if (shortCmd) {
+    const cleanedShort = cleanShortAnswerValue(shortCmd.args[0]);
+    if (cleanedShort) shortAnswer = cleanedShort;
+    working = shortCmd.cleanedSrc;
+  }
+
+  const keyCmd = extractCommandArgs(working, ['dap', 'dapan', 'key', 'chon'], 1);
+  if (keyCmd) {
+    parseGenericToken(keyCmd.args[0]);
+    working = keyCmd.cleanedSrc;
+  }
+
+  // 2. Standalone inline answer lines inside question block (strip from stem/options)
+  // Verbose TF: "Đáp án: a) Đúng, b) Sai, c) Đúng, d) Sai" or standalone "a) Đúng ... d) Sai"
+  const verboseTfLineRegex =
+    /(?:^|\n)\s*(?:\*{0,2})(?:Đáp\s*án(?:\s*đúng)?\s*[:\-]?\s*)?a\s*[.):\-]?\s*(Đúng|Sai|[ĐSTF])(?![a-zA-Z0-9À-ỹ])[\s,;|/]*b\s*[.):\-]?\s*(Đúng|Sai|[ĐSTF])(?![a-zA-Z0-9À-ỹ])[\s,;|/]*c\s*[.):\-]?\s*(Đúng|Sai|[ĐSTF])(?![a-zA-Z0-9À-ỹ])[\s,;|/]*d\s*[.):\-]?\s*(Đúng|Sai|[ĐSTF])(?![a-zA-Z0-9À-ỹ])\s*(?:\*{0,2})(?=\n|$)/gi;
+  working = working.replace(
+    verboseTfLineRegex,
+    (_m, v1: string, v2: string, v3: string, v4: string) => {
+      if (!tfBooleans) {
+        tfBooleans = [
+          parseTfBooleanToken(v1),
+          parseTfBooleanToken(v2),
+          parseTfBooleanToken(v3),
+          parseTfBooleanToken(v4),
+        ];
+      }
+      return '\n';
+    },
+  );
+
+  // Compact line: "Đáp án: A", "Đáp án đúng: B", "Chọn C", "Đáp số: -1,5", "ĐS: 12", "Đáp án: Đ-S-Đ-Đ"
+  const standaloneAnsLineRegex =
+    /(?:^|\n)\s*(?:\*{0,2})(?:Đáp\s*(?:án|số)(?:\s*đúng)?(?:\s*là)?|Trả\s*lời|Chọn(?:\s*đáp\s*án)?|ĐA|ĐS|Key)\s*[:=\-]?\s*(?:\*{0,2})\s*([^\n]+?)\s*(?:\*{0,2})\s*(?=\n|$)/gi;
+  working = working.replace(standaloneAnsLineRegex, (full, rhs: string) => {
+    const trimmedRhs = rhs.trim();
+    const tf = parseTfSequenceToken(trimmedRhs);
+    if (tf && !tfBooleans) {
+      tfBooleans = tf;
+      return '\n';
+    }
+    const mcq = trimmedRhs.match(/^(?:đáp\s*án\s*)?\(?([A-D])\)?\.?$/i);
+    if (mcq && !mcqOption) {
+      mcqOption = mcq[1].toUpperCase() as 'A' | 'B' | 'C' | 'D';
+      return '\n';
+    }
+    const numMatch = trimmedRhs.match(/^\$?(-?\d+(?:[.,]\d+)?)\$?\.?$/);
+    if (numMatch && !shortAnswer) {
+      shortAnswer = normalizeShortNumberToken(numMatch[1]);
+      return '\n';
+    }
+    return full;
+  });
+
+  // 3. Fallback inference from explanation text (non-destructive, never strips explanation)
+  if (explanation) {
+    if (!tfBooleans) {
+      const expTfVerbose = explanation.match(
+        /a\s*[.):\-]?\s*(Đúng|Sai|[ĐSTF])(?![a-zA-Z0-9À-ỹ])[\s,;|/]*b\s*[.):\-]?\s*(Đúng|Sai|[ĐSTF])(?![a-zA-Z0-9À-ỹ])[\s,;|/]*c\s*[.):\-]?\s*(Đúng|Sai|[ĐSTF])(?![a-zA-Z0-9À-ỹ])[\s,;|/]*d\s*[.):\-]?\s*(Đúng|Sai|[ĐSTF])(?![a-zA-Z0-9À-ỹ])/i,
+      );
+      if (expTfVerbose) {
+        tfBooleans = [
+          parseTfBooleanToken(expTfVerbose[1]),
+          parseTfBooleanToken(expTfVerbose[2]),
+          parseTfBooleanToken(expTfVerbose[3]),
+          parseTfBooleanToken(expTfVerbose[4]),
+        ];
+      } else {
+        const expTfCompact = explanation.match(
+          /(?:đáp\s*án|kết\s*quả|vậy)\s*[:\-]?\s*((?:Đúng|Sai|[ĐSTF])(?:\s*[-,;/|]\s*(?:Đúng|Sai|[ĐSTF])){3}|[ĐSTF]{4})(?![a-zA-Z0-9À-ỹ])/i,
+        );
+        if (expTfCompact) {
+          const parsedTf = parseTfSequenceToken(expTfCompact[1]);
+          if (parsedTf) tfBooleans = parsedTf;
+        }
+      }
+    }
+    if (!mcqOption) {
+      const expMcq = explanation.match(
+        /(?:đáp\s*án(?:\s*đúng)?(?:\s*là)?\s*[:\-]?|(?:vậy\s+)?chọn(?:\s*đáp\s*án)?(?:\s*đúng)?(?:\s*là)?)\s*\*{0,2}\(?([A-D])\)?(?![a-zA-Z0-9À-ỹ])/i,
+      );
+      if (expMcq) {
+        mcqOption = expMcq[1].toUpperCase() as 'A' | 'B' | 'C' | 'D';
+      }
+    }
+    if (!shortAnswer) {
+      const expShort = explanation.match(
+        /(?:đáp\s*(?:án|số)|kết\s*quả|trả\s*lời|ĐS)\s*[:=\-]?\s*\$?(-?\d+(?:[.,]\d+)?)\$?(?![a-zA-Z0-9À-ỹ])/i,
+      );
+      if (expShort) {
+        shortAnswer = normalizeShortNumberToken(expShort[1]);
+      }
+    }
+  }
+
+  return {
+    mcqOption,
+    tfBooleans,
+    shortAnswer,
+    cleanedSrc: working.trim(),
+  };
+}
+
 export function smartParseRawTextLocal(
   rawText: string,
   subjectHint = 'Toán',
@@ -534,7 +743,7 @@ export function smartParseRawTextLocal(
 
   // Parse answer key block at bottom if present
   const answerKeyMap: Record<number, string> = {};
-  const keyMatch = normalizedText.match(/(?:ĐÁP\s+ÁN|BẢNG\s+ĐÁP\s+ÁN)[\s\S]*$/i);
+  const keyMatch = normalizedText.match(/(?:^|\n)\s*(?:BẢNG\s+ĐÁP\s+ÁN|ĐÁP\s+ÁN)\b[\s\S]*$/i);
   let bodyText = normalizedText;
   if (keyMatch && keyMatch.index !== undefined) {
     const keySection = keyMatch[0];
@@ -595,11 +804,14 @@ export function smartParseRawTextLocal(
     const rawChunk = chunk.text;
     if (!rawChunk) continue;
 
+    // Extract inline solution & inline answer hints BEFORE splitting choices/statements
+    const solExtracted = extractInlineSolutionFromBlock(rawChunk);
+    const explanation = solExtracted.explanation;
+    const ansHints = extractInlineAnswerHints(solExtracted.cleanedSrc, explanation);
+    const cleanChunk = ansHints.cleanedSrc;
+
     if (examFormat === 'full_essay' || chunk.part === 'TL') {
-      const solMatch = rawChunk.match(/(?:Hướng\s*dẫn\s*chấm|Lời\s*giải)\s*[:.]\s*([\s\S]+)$/i);
-      const explanation = solMatch ? solMatch[1].trim() : '';
-      const stemSource = solMatch ? rawChunk.slice(0, solMatch.index).trim() : rawChunk;
-      const stem = cleanStemPrefix(stemSource);
+      const stem = cleanStemPrefix(cleanChunk);
       const dedupKey = stem.toLowerCase().slice(0, 80);
       if (seenStems.has(dedupKey)) {
         filteredNoise.push(`Câu trùng lặp: ${stem.slice(0, 50)}...`);
@@ -621,12 +833,12 @@ export function smartParseRawTextLocal(
       continue;
     }
 
-    const tfParsed = findOrderedTrueFalseStatements(rawChunk);
-    const mcqParsed = findOrderedMcqOptions(rawChunk);
+    const tfParsed = findOrderedTrueFalseStatements(cleanChunk);
+    const mcqParsed = findOrderedMcqOptions(cleanChunk);
 
     if ((chunk.part === 'II' || (tfParsed && !mcqParsed)) && examFormat !== 'full_mcq') {
       const stem = cleanStemPrefix(
-        tfParsed ? rawChunk.slice(0, tfParsed.stemEndIndex) : rawChunk,
+        tfParsed ? cleanChunk.slice(0, tfParsed.stemEndIndex) : cleanChunk,
       );
       const dedupKey = stem.toLowerCase().slice(0, 80);
       if (seenStems.has(dedupKey)) {
@@ -638,13 +850,16 @@ export function smartParseRawTextLocal(
       const keyStr = (answerKeyMap[chunk.num] || '').toUpperCase().replace(/[^ĐSTF]/g, '');
       const statements: TrueFalseStatement[] = (['a', 'b', 'c', 'd'] as const).map(
         (id, idx) => {
-          const text = tfParsed?.statements.find((s) => s.id === id)?.text || '';
+          const rawSt = tfParsed?.statements.find((s) => s.id === id)?.text || '';
+          const hasTrueTag = /\\(?:True|Dung)(?![a-zA-Z])/i.test(rawSt);
+          const text = rawSt.replace(/\\(?:True|Dung)(?![a-zA-Z])/gi, '').trim();
           const ch = keyStr[idx];
-          return {
-            id,
-            text,
-            isTrue: ch === 'Đ' || ch === 'T',
-          };
+          const isTrue = hasTrueTag
+            ? true
+            : ansHints.tfBooleans
+              ? ansHints.tfBooleans[idx]
+              : ch === 'Đ' || ch === 'T';
+          return { id, text, isTrue };
         },
       );
 
@@ -657,13 +872,14 @@ export function smartParseRawTextLocal(
         stem,
         options: [],
         statements,
-        topic: classifyQuestionTopic(stem, statementsText, '', subjectHint),
+        explanation,
+        topic: classifyQuestionTopic(stem, statementsText, explanation, subjectHint),
         hasFigure: /(hình\s*(vẽ|bên|sau|\d)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
         qualityWarning:
           missingCount > 0 ? `Thiếu ${missingCount} mệnh đề Đúng/Sai` : undefined,
       });
     } else if (mcqParsed && chunk.part !== 'III') {
-      const stem = cleanStemPrefix(rawChunk.slice(0, mcqParsed.stemEndIndex));
+      const stem = cleanStemPrefix(cleanChunk.slice(0, mcqParsed.stemEndIndex));
       const dedupKey = stem.toLowerCase().slice(0, 80);
       if (seenStems.has(dedupKey)) {
         filteredNoise.push(`Câu trùng lặp: ${stem.slice(0, 50)}...`);
@@ -671,25 +887,38 @@ export function smartParseRawTextLocal(
       }
       seenStems.add(dedupKey);
 
+      let inlineCorrectOption: 'A' | 'B' | 'C' | 'D' | '' = '';
+      const cleanedOptions = mcqParsed.options.map((o) => {
+        if (/\\(?:True|Dung)(?![a-zA-Z])/i.test(o.text)) {
+          inlineCorrectOption = o.key;
+        }
+        return {
+          key: o.key,
+          text: o.text.replace(/\\(?:True|Dung)(?![a-zA-Z])/gi, '').trim(),
+        };
+      });
+
       const rawAns = (answerKeyMap[chunk.num] || '').toUpperCase();
-      const correctOption = (['A', 'B', 'C', 'D'].includes(rawAns) ? rawAns : '') as
+      const mapOption = (['A', 'B', 'C', 'D'].includes(rawAns) ? rawAns : '') as
         | 'A'
         | 'B'
         | 'C'
         | 'D'
         | '';
+      const correctOption = inlineCorrectOption || ansHints.mcqOption || mapOption;
 
-      const missingOpts = mcqParsed.options.filter((o) => !o.text).length;
-      const optionsText = mcqParsed.options.map((o) => o.text).join(' ');
+      const missingOpts = cleanedOptions.filter((o) => !o.text).length;
+      const optionsText = cleanedOptions.map((o) => o.text).join(' ');
       questions.push({
         order: questions.length + 1,
         part: 'I',
         type: 'mcq',
         stem,
-        options: mcqParsed.options,
+        options: cleanedOptions,
         correctOption,
         statements: [],
-        topic: classifyQuestionTopic(stem, optionsText, '', subjectHint),
+        explanation,
+        topic: classifyQuestionTopic(stem, optionsText, explanation, subjectHint),
         hasFigure: /(hình\s*(vẽ|bên|sau|\d)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
         qualityWarning:
           missingOpts > 0
@@ -699,7 +928,7 @@ export function smartParseRawTextLocal(
               : undefined,
       });
     } else if (examFormat === 'full_mcq') {
-      const stem = cleanStemPrefix(rawChunk);
+      const stem = cleanStemPrefix(cleanChunk);
       const dedupKey = stem.toLowerCase().slice(0, 80);
       if (seenStems.has(dedupKey)) {
         filteredNoise.push(`Câu trùng lặp: ${stem.slice(0, 50)}...`);
@@ -707,12 +936,13 @@ export function smartParseRawTextLocal(
       }
       seenStems.add(dedupKey);
       const rawAns = (answerKeyMap[chunk.num] || '').toUpperCase();
-      const correctOption = (['A', 'B', 'C', 'D'].includes(rawAns) ? rawAns : '') as
+      const mapOption = (['A', 'B', 'C', 'D'].includes(rawAns) ? rawAns : '') as
         | 'A'
         | 'B'
         | 'C'
         | 'D'
         | '';
+      const correctOption = ansHints.mcqOption || mapOption;
       questions.push({
         order: questions.length + 1,
         part: 'I',
@@ -726,19 +956,15 @@ export function smartParseRawTextLocal(
         ],
         correctOption,
         statements: [],
-        topic: classifyQuestionTopic(stem, '', '', subjectHint),
+        explanation,
+        topic: classifyQuestionTopic(stem, '', explanation, subjectHint),
         hasFigure: /(hình\s*(vẽ|bên|sau|\d)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
         qualityWarning: 'Thiếu 4 đáp án A/B/C/D',
       });
     } else {
       // Short answer (Phần III)
-      let stem = cleanStemPrefix(rawChunk);
-      let shortAnswer = (answerKeyMap[chunk.num] || '').slice(0, 4);
-      const inlineAns = rawChunk.match(/(?:Đáp\s*(?:án|số)|Trả\s*lời)\s*[:=]\s*(-?[\d.,]{1,4})/i);
-      if (inlineAns) {
-        shortAnswer = inlineAns[1].trim().slice(0, 4);
-        stem = cleanStemPrefix(rawChunk.replace(inlineAns[0], ''));
-      }
+      const stem = cleanStemPrefix(cleanChunk);
+      const shortAnswer = (ansHints.shortAnswer || answerKeyMap[chunk.num] || '').slice(0, 4);
       const dedupKey = stem.toLowerCase().slice(0, 80);
       if (seenStems.has(dedupKey)) {
         filteredNoise.push(`Câu trùng lặp: ${stem.slice(0, 50)}...`);
@@ -754,7 +980,8 @@ export function smartParseRawTextLocal(
         options: [],
         statements: [],
         shortAnswer,
-        topic: classifyQuestionTopic(stem, '', '', subjectHint),
+        explanation,
+        topic: classifyQuestionTopic(stem, '', explanation, subjectHint),
         hasFigure: /(hình\s*(vẽ|bên|sau|\d)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
         qualityWarning: !shortAnswer ? 'Chưa có đáp án trả lời ngắn' : undefined,
       });
@@ -1719,12 +1946,17 @@ export function parseLatexExamLocal(
     source = source.slice(0, endDocIdx);
   }
 
-  // Detect ex_test question environments: \begin{ex}...\end{ex} or \begin{bt}...\end{bt}
+  // Detect ex_test question environments: \begin{ex}...\end{ex} or \begin{bt}...\end{bt} or \begin{cau}...\end{cau}
   const exEnvRegex = /\\begin\{(ex|bt|cau)\}([\s\S]*?)\\end\{\1\}/gi;
-  const exMatches: Array<{ index: number; env: string; body: string }> = [];
+  const exMatches: Array<{ index: number; endIndex: number; env: string; body: string }> = [];
   let em: RegExpExecArray | null;
   while ((em = exEnvRegex.exec(source)) !== null) {
-    exMatches.push({ index: em.index, env: em[1].toLowerCase(), body: em[2] });
+    exMatches.push({
+      index: em.index,
+      endIndex: em.index + em[0].length,
+      env: em[1].toLowerCase(),
+      body: em[2],
+    });
   }
 
   // If no \begin{ex} blocks, clean LaTeX wrappers and delegate to smartParseRawTextLocal
@@ -1766,17 +1998,14 @@ export function parseLatexExamLocal(
       if (m.index <= item.index) detectedPart = m.part;
     }
 
-    // 1. Extract \loigiai{...}
-    let explanation = '';
-    const lg = extractCommandArgs(block, ['loigiai'], 1);
-    if (lg) {
-      explanation = normalizeLatexFragment(
-        lg.args[0]
-          .replace(/\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}/gi, '')
-          .replace(/\\includegraphics(?:\[[^\]]*\])?\{[^}]*\}/gi, ''),
-      );
-      block = lg.cleanedSrc;
-    }
+    // 1. Extract inline solution (\loigiai{...}, \huongdan{...}, \begin{loigiai}, "Lời giải: ...", ...)
+    const solExtracted = extractInlineSolutionFromBlock(block);
+    const explanation = solExtracted.explanation;
+    block = solExtracted.cleanedSrc;
+
+    // Extract inline answer markers (\shortans{...}, \dapso{...}, \dap{...}, "Đáp án: ...", or inferred from explanation)
+    const ansHints = extractInlineAnswerHints(block, explanation);
+    block = ansHints.cleanedSrc;
 
     // 2. Detect TikZ / includegraphics figures
     let hasFigure =
@@ -1810,9 +2039,10 @@ export function parseLatexExamLocal(
 
       const statements: TrueFalseStatement[] = (['a', 'b', 'c', 'd'] as const).map((id, i) => {
         const rawOpt = tfCmd.args[i] || '';
-        const isTrue = /\\True(?![a-zA-Z])/.test(rawOpt);
+        const hasInlineTrue = /\\(?:True|Dung)(?![a-zA-Z])/i.test(rawOpt);
+        const isTrue = hasInlineTrue || Boolean(ansHints.tfBooleans?.[i]);
         const text = cleanStatementPrefix(
-          normalizeLatexFragment(rawOpt.replace(/\\True(?![a-zA-Z])/g, '')),
+          normalizeLatexFragment(rawOpt.replace(/\\(?:True|Dung)(?![a-zA-Z])/gi, '')),
         );
         return { id, text, isTrue };
       });
@@ -1847,14 +2077,17 @@ export function parseLatexExamLocal(
       const keys = ['A', 'B', 'C', 'D'] as const;
       const options: McqOption[] = keys.map((key, i) => {
         const rawOpt = mcqCmd.args[i] || '';
-        if (/\\True(?![a-zA-Z])/i.test(rawOpt)) {
+        if (/\\(?:True|Dung)(?![a-zA-Z])/i.test(rawOpt)) {
           correctOption = key;
         }
         const text = cleanOptionPrefix(
-          normalizeLatexFragment(rawOpt.replace(/\\True(?![a-zA-Z])/gi, '')),
+          normalizeLatexFragment(rawOpt.replace(/\\(?:True|Dung)(?![a-zA-Z])/gi, '')),
         );
         return { key, text };
       });
+      if (!correctOption && ansHints.mcqOption) {
+        correctOption = ansHints.mcqOption;
+      }
 
       const optionsText = options.map((o) => o.text).join(' ');
       questions.push({
@@ -1872,17 +2105,10 @@ export function parseLatexExamLocal(
       continue;
     }
 
-    // 6. Extract \shortans (Part III Short Answer)
-    const shortCmd = extractCommandArgs(block, ['shortans', 'shortanswer'], 1);
-    if (shortCmd || detectedPart === 'III') {
-      const rawAns = shortCmd ? shortCmd.args[0] : '';
-      const shortAnswer = rawAns
-        .replace(/\$+/g, '')
-        .replace(/[^0-9.,-]/g, '')
-        .slice(0, 4);
-      const stem = cleanStemPrefix(
-        normalizeLatexFragment(shortCmd ? shortCmd.cleanedSrc : block),
-      );
+    // 6. Extract \shortans / \dapso / Phần III Short Answer
+    if (ansHints.shortAnswer || detectedPart === 'III') {
+      const shortAnswer = (ansHints.shortAnswer || '').slice(0, 4);
+      const stem = cleanStemPrefix(normalizeLatexFragment(block));
       const dedupKey = stem.toLowerCase().slice(0, 80);
       if (seenStems.has(dedupKey)) {
         filteredNoise.push(`Câu trùng lặp: ${stem.slice(0, 45)}...`);
@@ -1916,11 +2142,15 @@ export function parseLatexExamLocal(
       const stem = cleanStemPrefix(
         tfFallback ? normalizedBlock.slice(0, tfFallback.stemEndIndex) : normalizedBlock,
       );
-      const statements = (['a', 'b', 'c', 'd'] as const).map((id) => ({
-        id,
-        text: tfFallback?.statements.find((s) => s.id === id)?.text || '',
-        isTrue: false,
-      }));
+      const statements = (['a', 'b', 'c', 'd'] as const).map((id, idx) => {
+        const rawSt = tfFallback?.statements.find((s) => s.id === id)?.text || '';
+        const hasTrueTag = /\\(?:True|Dung)(?![a-zA-Z])/i.test(rawSt);
+        return {
+          id,
+          text: rawSt.replace(/\\(?:True|Dung)(?![a-zA-Z])/gi, '').trim(),
+          isTrue: hasTrueTag || Boolean(ansHints.tfBooleans?.[idx]),
+        };
+      });
       questions.push({
         order: questions.length + 1,
         part: 'II',
@@ -1939,11 +2169,15 @@ export function parseLatexExamLocal(
       });
     } else if (tfFallback && !mcqFallback && examFormat !== 'full_mcq' && examFormat !== 'full_essay') {
       const stem = cleanStemPrefix(normalizedBlock.slice(0, tfFallback.stemEndIndex));
-      const statements = (['a', 'b', 'c', 'd'] as const).map((id) => ({
-        id,
-        text: tfFallback.statements.find((s) => s.id === id)?.text || '',
-        isTrue: false,
-      }));
+      const statements = (['a', 'b', 'c', 'd'] as const).map((id, idx) => {
+        const rawSt = tfFallback.statements.find((s) => s.id === id)?.text || '';
+        const hasTrueTag = /\\(?:True|Dung)(?![a-zA-Z])/i.test(rawSt);
+        return {
+          id,
+          text: rawSt.replace(/\\(?:True|Dung)(?![a-zA-Z])/gi, '').trim(),
+          isTrue: hasTrueTag || Boolean(ansHints.tfBooleans?.[idx]),
+        };
+      });
       questions.push({
         order: questions.length + 1,
         part: 'II',
@@ -1962,18 +2196,28 @@ export function parseLatexExamLocal(
       });
     } else if (mcqFallback && examFormat !== 'full_essay' && detectedPart !== 'TL') {
       const stem = cleanStemPrefix(normalizedBlock.slice(0, mcqFallback.stemEndIndex));
+      let fallbackCorrect: 'A' | 'B' | 'C' | 'D' | '' = '';
+      const cleanedOpts = mcqFallback.options.map((o) => {
+        if (/\\(?:True|Dung)(?![a-zA-Z])/i.test(o.text)) {
+          fallbackCorrect = o.key;
+        }
+        return {
+          key: o.key,
+          text: o.text.replace(/\\(?:True|Dung)(?![a-zA-Z])/gi, '').trim(),
+        };
+      });
       questions.push({
         order: questions.length + 1,
         part: 'I',
         type: 'mcq',
         stem,
-        options: mcqFallback.options,
-        correctOption: '',
+        options: cleanedOpts,
+        correctOption: fallbackCorrect || ansHints.mcqOption || '',
         statements: [],
         explanation,
         topic: classifyQuestionTopic(
           stem,
-          mcqFallback.options.map((o) => o.text).join(' '),
+          cleanedOpts.map((o) => o.text).join(' '),
           explanation,
           subjectHint,
         ),
@@ -2009,7 +2253,7 @@ export function parseLatexExamLocal(
           { key: 'C', text: '' },
           { key: 'D', text: '' },
         ],
-        correctOption: '',
+        correctOption: ansHints.mcqOption || '',
         statements: [],
         explanation,
         topic: classifyQuestionTopic(stem, '', explanation, subjectHint),
@@ -2025,10 +2269,58 @@ export function parseLatexExamLocal(
         stem,
         options: [],
         statements: [],
-        shortAnswer: '',
+        shortAnswer: (ansHints.shortAnswer || '').slice(0, 4),
         explanation,
         topic: classifyQuestionTopic(stem, '', explanation, subjectHint),
         hasFigure: hasFigure || /(hình\s*(vẽ|bên|sau)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
+      });
+    }
+  }
+
+  // If a trailing BẢNG ĐÁP ÁN / ĐÁP ÁN section exists after the last \end{ex}, fill any missing answers
+  const lastBlockEnd = exMatches[exMatches.length - 1]?.endIndex ?? 0;
+  const trailingText = source.slice(lastBlockEnd);
+  const trailingKeyMatch = trailingText.match(/(?:^|\n)\s*(?:\\section\*?\{[^}]*ĐÁP\s*ÁN[^}]*\}|(?:BẢNG\s+)?ĐÁP\s+ÁN\b)[\s\S]*$/i);
+  if (trailingKeyMatch) {
+    const keyEntries = parseAnswerKeyLocal(trailingKeyMatch[0]);
+    if (keyEntries.length > 0) {
+      const byPartAndNum = new Map<string, ParsedAnswerKeyEntry>();
+      const byGlobalNum = new Map<number, ParsedAnswerKeyEntry>();
+      for (const entry of keyEntries) {
+        if (entry.part !== 'AUTO') {
+          byPartAndNum.set(`${entry.part}:${entry.questionNumber}`, entry);
+        }
+        if (!byGlobalNum.has(entry.questionNumber)) {
+          byGlobalNum.set(entry.questionNumber, entry);
+        }
+      }
+      const partCounters: Record<'I' | 'II' | 'III' | 'TL', number> = {
+        I: 0,
+        II: 0,
+        III: 0,
+        TL: 0,
+      };
+      questions.forEach((q, idx) => {
+        partCounters[q.part] += 1;
+        const partNum = partCounters[q.part];
+        const hit =
+          (q.part !== 'TL' ? byPartAndNum.get(`${q.part}:${partNum}`) : undefined) ??
+          byGlobalNum.get(idx + 1);
+        if (!hit) return;
+        if (q.type === 'mcq' && !q.correctOption && hit.mcqOption) {
+          q.correctOption = hit.mcqOption;
+        } else if (
+          q.type === 'true_false' &&
+          hit.tfBooleans &&
+          q.statements.every((s) => !s.isTrue)
+        ) {
+          q.statements = q.statements.map((s, sIdx) => ({
+            ...s,
+            isTrue: Boolean(hit.tfBooleans?.[sIdx]),
+          }));
+        } else if (q.type === 'short_answer' && !q.shortAnswer && hit.shortAnswer) {
+          q.shortAnswer = hit.shortAnswer.slice(0, 4);
+        }
       });
     }
   }
