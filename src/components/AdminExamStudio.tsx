@@ -21,7 +21,9 @@ import {
   Play,
   Plus,
   Printer,
+  RotateCcw,
   Save,
+  Shuffle,
   Tag,
   Trash2,
   Upload,
@@ -269,6 +271,15 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
   const [bulkSolutionsText, setBulkSolutionsText] = useState('');
   const [bulkSolutionsStatus, setBulkSolutionsStatus] = useState<string | null>(null);
 
+  // Question Shuffle Mode (collapsible)
+  const [showShuffleDrawer, setShowShuffleDrawer] = useState(false);
+  const [shuffleWithinParts, setShuffleWithinParts] = useState(true);
+  const [shuffleMcqOptions, setShuffleMcqOptions] = useState(true);
+  const [shuffleTfStatements, setShuffleTfStatements] = useState(false);
+  const [preShuffleSnapshot, setPreShuffleSnapshot] = useState<ExamQuestion[] | null>(null);
+  const [shuffleStatus, setShuffleStatus] = useState<string | null>(null);
+  const [pendingShuffleExamId, setPendingShuffleExamId] = useState<string | null>(null);
+
   // Admin-only Teacher Answer File (PDF / Word)
   const [teacherAnswerAsset, setTeacherAnswerAsset] = useState<TeacherAnswerAsset | null>(null);
   const [teacherAnswerRemoved, setTeacherAnswerRemoved] = useState(false);
@@ -356,11 +367,24 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     setQuestions(qs);
     setFilterType('all');
     setExpandedExplanationIds(qs.map((q) => q.id));
+    setPreShuffleSnapshot(null);
+    setShuffleStatus(null);
+    if (pendingShuffleExamId === ex.id) {
+      setShowShuffleDrawer(true);
+      setShowAnswerKeyDrawer(false);
+      setShowBulkSolutionDrawer(false);
+      setPendingShuffleExamId(null);
+      window.setTimeout(() => {
+        document
+          .getElementById('studio-workbench-section')
+          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+    }
     setTeacherAnswerRemoved(false);
     setTeacherAnswerUrlInput('');
     setTeacherAnswerNameInput('');
     setParseStatusMsg(
-      `Đã mở đề "${ex.title}" (${qs.length} câu). Bạn có thể sửa đề, đáp án hoặc gửi lời giải LaTeX cho từng câu rồi lưu cập nhật.`,
+      `Đã mở đề "${ex.title}" (${qs.length} câu). Bạn có thể trộn câu, sửa đề, đáp án hoặc gửi lời giải LaTeX cho từng câu rồi lưu cập nhật.`,
     );
     setErrorMsg(null);
 
@@ -445,31 +469,132 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     }
   };
 
-  const handleUploadLatexFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-    setErrorMsg(null);
+  const fisherYatesShuffle = <T,>(items: T[]): T[] => {
+    const arr = [...items];
+    for (let i = arr.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+  };
 
-    const fileArr = Array.from(files).filter((f) => /\.tex$/i.test(f.name));
-    if (fileArr.length === 0) {
-      setErrorMsg('Vui lòng chọn tệp mã nguồn LaTeX định dạng .tex.');
-      e.target.value = '';
+  const shuffleQuestionContent = (
+    q: ExamQuestion,
+    doMcq: boolean,
+    doTf: boolean,
+  ): ExamQuestion => {
+    let next = q;
+    if (q.type === 'mcq' && doMcq && q.options.length === 4) {
+      const keys = ['A', 'B', 'C', 'D'] as const;
+      const tagged = q.options.map((o) => ({
+        text: o.text,
+        wasCorrect: q.correctOption === o.key,
+      }));
+      const shuffled = fisherYatesShuffle(tagged);
+      let newCorrect: 'A' | 'B' | 'C' | 'D' | '' = '';
+      const newOptions = shuffled.map((item, idx) => {
+        const key = keys[idx];
+        if (item.wasCorrect) newCorrect = key;
+        return { key, text: item.text };
+      });
+      next = {
+        ...next,
+        options: newOptions,
+        correctOption: newCorrect,
+      };
+    } else if (q.type === 'true_false' && doTf && q.statements.length === 4) {
+      const ids = ['a', 'b', 'c', 'd'] as const;
+      const shuffled = fisherYatesShuffle(q.statements).map((st, idx) => ({
+        id: ids[idx],
+        text: st.text,
+        isTrue: st.isTrue,
+      }));
+      next = {
+        ...next,
+        statements: shuffled,
+      };
+    }
+    return next;
+  };
+
+  const handleShuffleQuestions = () => {
+    if (questions.length < 2 && !(questions.length === 1 && (shuffleMcqOptions || shuffleTfStatements))) {
+      setErrorMsg('Cần ít nhất 2 câu hỏi để thực hiện trộn thứ tự câu.');
       return;
     }
+    setErrorMsg(null);
+    setPreShuffleSnapshot(
+      questions.map((q) => ({
+        ...q,
+        options: q.options.map((o) => ({ ...o })),
+        statements: q.statements.map((s) => ({ ...s })),
+      })),
+    );
 
-    try {
-      const contents = await Promise.all(fileArr.map((f) => f.text()));
-      const joined = contents.join('\n\n');
-      setRawLatex((prev) => (prev.trim() ? `${prev}\n\n${joined}` : joined));
-      setParseStatusMsg(
-        `Đã nạp ${fileArr.length} tệp LaTeX (.tex) vào khung nhập liệu. Bấm "Tạo câu hỏi từ mã LaTeX" để dựng đề.`,
+    let ordered: ExamQuestion[];
+    if (shuffleWithinParts) {
+      const partI = fisherYatesShuffle(questions.filter((q) => q.part === 'I'));
+      const partII = fisherYatesShuffle(questions.filter((q) => q.part === 'II'));
+      const partIII = fisherYatesShuffle(questions.filter((q) => q.part === 'III'));
+      const partTL = fisherYatesShuffle(
+        questions.filter((q) => q.part === 'TL' || (q.part !== 'I' && q.part !== 'II' && q.part !== 'III')),
       );
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Không thể đọc tệp .tex đã chọn.');
-      setParseStatusMsg(null);
-    } finally {
-      e.target.value = '';
+      ordered = [...partI, ...partII, ...partIII, ...partTL];
+    } else {
+      ordered = fisherYatesShuffle(questions);
     }
+
+    const updated = reindexQuestions(
+      ordered.map((q) => shuffleQuestionContent(q, shuffleMcqOptions, shuffleTfStatements)),
+    );
+    setQuestions(updated);
+    setSelectedIds([]);
+
+    const details: string[] = [
+      shuffleWithinParts ? 'giữ nguyên cấu trúc từng phần (I, II, III, TL)' : 'trộn tự do toàn đề',
+    ];
+    if (shuffleMcqOptions) details.push('đảo đáp án A/B/C/D & tự cập nhật đáp án đúng');
+    if (shuffleTfStatements) details.push('đảo 4 ý a/b/c/d');
+    const msg = `Đã trộn ngẫu nhiên ${updated.length} câu hỏi (${details.join(' · ')}).`;
+    setShuffleStatus(msg);
+    setParseStatusMsg(msg);
+  };
+
+  const handleUndoShuffle = () => {
+    if (!preShuffleSnapshot) return;
+    setQuestions(reindexQuestions(preShuffleSnapshot));
+    setPreShuffleSnapshot(null);
+    setSelectedIds([]);
+    const msg = 'Đã khôi phục thứ tự câu hỏi và đáp án trước lần trộn vừa rồi.';
+    setShuffleStatus(msg);
+    setParseStatusMsg(msg);
+  };
+
+  const bumpSourceCode = (code: string): string => {
+    const trimmed = code.trim();
+    const match = trimmed.match(/^(.*?)(\d+)$/);
+    if (match) {
+      const prefix = match[1];
+      const num = Number(match[2]) + 1;
+      const padded = String(num).padStart(match[2].length, '0');
+      return `${prefix}${padded}`;
+    }
+    return trimmed ? `${trimmed} - Trộn` : 'Mã đề trộn';
+  };
+
+  const handleForkAsNewShuffledExam = () => {
+    if (!editingExam) return;
+    onClearEditingExam?.();
+    setSourceCode((prev) => bumpSourceCode(prev));
+    setExamTitle((prev) =>
+      prev.includes('(Bản trộn)') ? prev : `${prev.trim()} (Bản trộn)`,
+    );
+    setTeacherAnswerAsset(null);
+    setTeacherAnswerRemoved(false);
+    const msg =
+      'Đã tách thành đề thi mới (giữ nguyên đề gốc). Bạn có thể kiểm tra Mã đề và bấm Lưu / Xuất bản đề mới.';
+    setShuffleStatus(msg);
+    setParseStatusMsg(msg);
   };
 
   const normalizeParsedIntoQuestions = (
@@ -571,11 +696,13 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     const parsed = parseLatexExamLocal(rawLatex, subject, grade, examFormat);
     if (parsed.questions.length === 0) {
       setErrorMsg(
-        'Không tìm thấy câu hỏi dạng \\begin{ex}...\\end{ex}, \\begin{bt}...\\end{bt} hoặc Câu 1:, Bài 1:. Bấm "Nạp mẫu LaTeX (.tex)" để xem cú pháp chuẩn.',
+        'Không tìm thấy câu hỏi dạng \\begin{ex}...\\end{ex}, \\begin{bt}...\\end{bt} hoặc Câu 1:, Bài 1:. Bấm "Nạp mẫu LaTeX" ngay dưới khung mã để xem cú pháp chuẩn.',
       );
       return;
     }
     const shouldAppend = appendOnParse && questions.length > 0;
+    setPreShuffleSnapshot(null);
+    setShuffleStatus(null);
     normalizeParsedIntoQuestions(parsed, shouldAppend);
     const detectedAnsCount = parsed.questions.filter(
       (q) =>
@@ -1207,25 +1334,6 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer transition-colors whitespace-nowrap shrink-0">
-              <Upload className="w-3.5 h-3.5 text-blue-700" />
-              <span>Nạp file .tex</span>
-              <input
-                type="file"
-                accept=".tex"
-                multiple
-                onChange={handleUploadLatexFile}
-                className="hidden"
-              />
-            </label>
-            <button
-              type="button"
-              onClick={() => setRawLatex(SAMPLE_LATEX_BY_FORMAT[examFormat])}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-800 hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Code2 className="w-3.5 h-3.5" />
-              Nạp mẫu LaTeX ({getExamFormatLabel(examFormat)})
-            </button>
             {questions.length > 0 && (
               <>
                 {adminFlag && (
@@ -1517,7 +1625,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
           />
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
                 onClick={handleCreateFromLatex}
@@ -1525,6 +1633,15 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
               >
                 <Code2 className="w-4 h-4" />
                 Tạo câu hỏi từ mã LaTeX
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setRawLatex(SAMPLE_LATEX_BY_FORMAT[examFormat])}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-blue-200 bg-blue-50 text-xs sm:text-sm font-semibold text-blue-800 hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Code2 className="w-4 h-4" />
+                Nạp mẫu LaTeX ({getExamFormatLabel(examFormat)})
               </button>
 
               {rawLatex.trim() && (
@@ -1595,7 +1712,10 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
       </section>
 
       {/* SECTION 2: Question Workbench & Per-Question LaTeX Solutions */}
-      <section className="bg-white border border-slate-200 rounded-xl p-6 sm:p-7 space-y-6">
+      <section
+        id="studio-workbench-section"
+        className="bg-white border border-slate-200 rounded-xl p-6 sm:p-7 space-y-6"
+      >
         {/* Workbench Top Row: Primary View Switch + Quick Importers */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-5 border-b border-slate-100">
           <div className="flex flex-wrap items-center gap-3">
@@ -1632,8 +1752,26 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
             <button
               type="button"
               onClick={() => {
+                setShowShuffleDrawer((v) => !v);
+                setShowAnswerKeyDrawer(false);
+                setShowBulkSolutionDrawer(false);
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                showShuffleDrawer
+                  ? 'border-blue-600 bg-blue-700 text-white'
+                  : 'border-blue-200 bg-blue-50/70 text-blue-800 hover:bg-blue-100'
+              }`}
+            >
+              <Shuffle className="w-3.5 h-3.5" />
+              Trộn câu
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
                 setShowAnswerKeyDrawer((v) => !v);
                 setShowBulkSolutionDrawer(false);
+                setShowShuffleDrawer(false);
               }}
               className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 showAnswerKeyDrawer
@@ -1650,6 +1788,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
               onClick={() => {
                 setShowBulkSolutionDrawer((v) => !v);
                 setShowAnswerKeyDrawer(false);
+                setShowShuffleDrawer(false);
               }}
               className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                 showBulkSolutionDrawer
@@ -1695,6 +1834,121 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Collapsible: Question Shuffle Mode Drawer */}
+        {showShuffleDrawer && (
+          <div className="rounded-xl border border-blue-200 bg-blue-50/40 p-4 space-y-3.5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-display font-bold text-slate-900 flex items-center gap-1.5">
+                  <Shuffle className="w-4 h-4 text-blue-700" />
+                  Chế độ trộn các câu đã tạo ({questions.length} câu)
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Xáo ngẫu nhiên thứ tự câu hỏi và tự động đánh số lại từ Câu 1 → Câu {questions.length || 'N'}. Lời giải và ảnh đính kèm đi theo từng câu.
+                </p>
+              </div>
+              {editingExam && (
+                <button
+                  type="button"
+                  onClick={handleForkAsNewShuffledExam}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-300 bg-white text-xs font-semibold text-blue-800 hover:bg-blue-50 whitespace-nowrap shrink-0"
+                  title="Giữ nguyên đề gốc và tách danh sách câu đã trộn thành một mã đề mới"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Tách thành mã đề mới (giữ đề gốc)
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              <div className="bg-white rounded-lg border border-slate-200 p-3 space-y-2">
+                <div className="font-semibold text-slate-800">Phạm vi trộn thứ tự câu</div>
+                <label className="flex items-start gap-2 cursor-pointer select-none text-slate-700">
+                  <input
+                    type="radio"
+                    name="shuffle-scope"
+                    checked={shuffleWithinParts}
+                    onChange={() => setShuffleWithinParts(true)}
+                    className="mt-0.5 text-blue-700 focus:ring-blue-600"
+                  />
+                  <span>
+                    <strong>Trộn trong từng phần (Khuyên dùng)</strong> — Giữ nguyên thứ tự Phần I → Phần II → Phần III → Tự luận, chỉ xáo câu bên trong mỗi phần.
+                  </span>
+                </label>
+                <label className="flex items-start gap-2 cursor-pointer select-none text-slate-700">
+                  <input
+                    type="radio"
+                    name="shuffle-scope"
+                    checked={!shuffleWithinParts}
+                    onChange={() => setShuffleWithinParts(false)}
+                    className="mt-0.5 text-blue-700 focus:ring-blue-600"
+                  />
+                  <span>
+                    <strong>Trộn tự do toàn bộ câu</strong> — Xáo ngẫu nhiên tất cả câu hỏi không phân biệt phần.
+                  </span>
+                </label>
+              </div>
+
+              <div className="bg-white rounded-lg border border-slate-200 p-3 space-y-2">
+                <div className="font-semibold text-slate-800">Tùy chọn đảo phương án</div>
+                <label className="flex items-start gap-2 cursor-pointer select-none text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={shuffleMcqOptions}
+                    onChange={(e) => setShuffleMcqOptions(e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                  />
+                  <span>
+                    <strong>Trộn cả đáp án A, B, C, D</strong> — Đảo thứ tự 4 lựa chọn trắc nghiệm và tự động cập nhật lại đáp án đúng.
+                  </span>
+                </label>
+                <label className="flex items-start gap-2 cursor-pointer select-none text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={shuffleTfStatements}
+                    onChange={(e) => setShuffleTfStatements(e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                  />
+                  <span>
+                    <strong>Trộn 4 ý a, b, c, d (Đúng/Sai)</strong> — Đảo thứ tự 4 mệnh đề Đúng/Sai trong từng câu.
+                  </span>
+                </label>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={questions.length === 0}
+                  onClick={handleShuffleQuestions}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-40 whitespace-nowrap shrink-0"
+                >
+                  <Shuffle className="w-3.5 h-3.5" />
+                  Thực hiện trộn câu ngay
+                </button>
+                {preShuffleSnapshot && (
+                  <button
+                    type="button"
+                    onClick={handleUndoShuffle}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Hoàn tác lần trộn vừa rồi
+                  </button>
+                )}
+              </div>
+
+              {shuffleStatus && (
+                <div className="text-xs font-medium text-emerald-700 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>{shuffleStatus}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Collapsible: Quick Answer Key Drawer */}
         {showAnswerKeyDrawer && (
@@ -2016,7 +2270,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
               Chưa có câu hỏi nào trong trình biên tập
             </div>
             <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
-              Dán mã LaTeX hoặc nạp tệp <span className="font-mono-code">.tex</span> ở phần trên rồi bấm <strong>Tạo câu hỏi từ mã LaTeX</strong>, hoặc bấm <strong>Nạp mẫu LaTeX (.tex)</strong> để bắt đầu.
+              Dán mã LaTeX vào khung ở phần trên rồi bấm <strong>Tạo câu hỏi từ mã LaTeX</strong>, hoặc bấm <strong>Nạp mẫu LaTeX</strong> ngay dưới khung mã để bắt đầu.
             </p>
           </div>
         ) : workbenchTab === 'solutions' ? (
@@ -2814,14 +3068,29 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                       </button>
 
                       {onEditExistingExam && (
-                        <button
-                          type="button"
-                          onClick={() => onEditExistingExam(ex)}
-                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
-                        >
-                          <Pencil className="w-3.5 h-3.5 text-blue-700" />
-                          Sửa đề
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPendingShuffleExamId(ex.id);
+                              onEditExistingExam(ex);
+                              window.scrollTo({ top: 0, behavior: 'smooth' });
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-blue-200 bg-white text-xs font-semibold text-blue-800 hover:bg-blue-50 transition-colors whitespace-nowrap shrink-0"
+                            title="Mở đề này vào trình biên tập với chế độ Trộn câu"
+                          >
+                            <Shuffle className="w-3.5 h-3.5" />
+                            Trộn đề
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onEditExistingExam(ex)}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                          >
+                            <Pencil className="w-3.5 h-3.5 text-blue-700" />
+                            Sửa đề
+                          </button>
+                        </>
                       )}
 
                       {onDeleteExistingExam && !ex.isSample && (
