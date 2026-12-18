@@ -1700,7 +1700,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
         {showNoiseLog && filteredNoise.length > 0 && (
           <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-2">
             <div className="text-xs font-semibold text-slate-700">
-              Các phần khai báo LaTeX thừa hoặc câu trùng đã được hệ thống tự động lọc:
+              Các phần khai báo LaTeX thừa đã được hệ thống tự động lọc:
             </div>
             <ul className="text-xs text-slate-600 space-y-1 max-h-36 overflow-y-auto list-disc pl-5">
               {filteredNoise.map((item, idx) => (

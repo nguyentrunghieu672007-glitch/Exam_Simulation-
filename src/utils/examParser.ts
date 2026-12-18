@@ -797,7 +797,6 @@ export function smartParseRawTextLocal(
     questionChunks.push({ num: cur.num, text: chunkText, part: detectedPart });
   }
 
-  const seenStems = new Set<string>();
   const questions: ParsedExamResponse['questions'] = [];
 
   for (const chunk of questionChunks) {
@@ -812,12 +811,6 @@ export function smartParseRawTextLocal(
 
     if (examFormat === 'full_essay' || chunk.part === 'TL') {
       const stem = cleanStemPrefix(cleanChunk);
-      const dedupKey = stem.toLowerCase().slice(0, 80);
-      if (seenStems.has(dedupKey)) {
-        filteredNoise.push(`Câu trùng lặp: ${stem.slice(0, 50)}...`);
-        continue;
-      }
-      seenStems.add(dedupKey);
 
       questions.push({
         order: questions.length + 1,
@@ -840,12 +833,6 @@ export function smartParseRawTextLocal(
       const stem = cleanStemPrefix(
         tfParsed ? cleanChunk.slice(0, tfParsed.stemEndIndex) : cleanChunk,
       );
-      const dedupKey = stem.toLowerCase().slice(0, 80);
-      if (seenStems.has(dedupKey)) {
-        filteredNoise.push(`Câu trùng lặp: ${stem.slice(0, 50)}...`);
-        continue;
-      }
-      seenStems.add(dedupKey);
 
       const keyStr = (answerKeyMap[chunk.num] || '').toUpperCase().replace(/[^ĐSTF]/g, '');
       const statements: TrueFalseStatement[] = (['a', 'b', 'c', 'd'] as const).map(
@@ -880,12 +867,6 @@ export function smartParseRawTextLocal(
       });
     } else if (mcqParsed && chunk.part !== 'III') {
       const stem = cleanStemPrefix(cleanChunk.slice(0, mcqParsed.stemEndIndex));
-      const dedupKey = stem.toLowerCase().slice(0, 80);
-      if (seenStems.has(dedupKey)) {
-        filteredNoise.push(`Câu trùng lặp: ${stem.slice(0, 50)}...`);
-        continue;
-      }
-      seenStems.add(dedupKey);
 
       let inlineCorrectOption: 'A' | 'B' | 'C' | 'D' | '' = '';
       const cleanedOptions = mcqParsed.options.map((o) => {
@@ -929,12 +910,6 @@ export function smartParseRawTextLocal(
       });
     } else if (examFormat === 'full_mcq') {
       const stem = cleanStemPrefix(cleanChunk);
-      const dedupKey = stem.toLowerCase().slice(0, 80);
-      if (seenStems.has(dedupKey)) {
-        filteredNoise.push(`Câu trùng lặp: ${stem.slice(0, 50)}...`);
-        continue;
-      }
-      seenStems.add(dedupKey);
       const rawAns = (answerKeyMap[chunk.num] || '').toUpperCase();
       const mapOption = (['A', 'B', 'C', 'D'].includes(rawAns) ? rawAns : '') as
         | 'A'
@@ -965,12 +940,6 @@ export function smartParseRawTextLocal(
       // Short answer (Phần III)
       const stem = cleanStemPrefix(cleanChunk);
       const shortAnswer = (ansHints.shortAnswer || answerKeyMap[chunk.num] || '').slice(0, 4);
-      const dedupKey = stem.toLowerCase().slice(0, 80);
-      if (seenStems.has(dedupKey)) {
-        filteredNoise.push(`Câu trùng lặp: ${stem.slice(0, 50)}...`);
-        continue;
-      }
-      seenStems.add(dedupKey);
 
       questions.push({
         order: questions.length + 1,
@@ -1988,7 +1957,6 @@ export function parseLatexExamLocal(
   }
 
   const questions: ParsedExamResponse['questions'] = [];
-  const seenStems = new Set<string>();
 
   for (const item of exMatches) {
     let block = item.body;
@@ -2030,12 +1998,6 @@ export function parseLatexExamLocal(
     const tfCmd = extractCommandArgs(block, ['choiceTF', 'choiceTFt', 'choiceTFp'], 4);
     if (tfCmd) {
       const stem = cleanStemPrefix(normalizeLatexFragment(tfCmd.cleanedSrc));
-      const dedupKey = stem.toLowerCase().slice(0, 80);
-      if (seenStems.has(dedupKey)) {
-        filteredNoise.push(`Câu trùng lặp: ${stem.slice(0, 45)}...`);
-        continue;
-      }
-      seenStems.add(dedupKey);
 
       const statements: TrueFalseStatement[] = (['a', 'b', 'c', 'd'] as const).map((id, i) => {
         const rawOpt = tfCmd.args[i] || '';
@@ -2066,12 +2028,6 @@ export function parseLatexExamLocal(
     const mcqCmd = extractCommandArgs(block, ['choice', 'Choice', 'motcot', 'haicot', 'boncot'], 4);
     if (mcqCmd) {
       const stem = cleanStemPrefix(normalizeLatexFragment(mcqCmd.cleanedSrc));
-      const dedupKey = stem.toLowerCase().slice(0, 80);
-      if (seenStems.has(dedupKey)) {
-        filteredNoise.push(`Câu trùng lặp: ${stem.slice(0, 45)}...`);
-        continue;
-      }
-      seenStems.add(dedupKey);
 
       let correctOption: 'A' | 'B' | 'C' | 'D' | '' = '';
       const keys = ['A', 'B', 'C', 'D'] as const;
@@ -2109,12 +2065,6 @@ export function parseLatexExamLocal(
     if (ansHints.shortAnswer || detectedPart === 'III') {
       const shortAnswer = (ansHints.shortAnswer || '').slice(0, 4);
       const stem = cleanStemPrefix(normalizeLatexFragment(block));
-      const dedupKey = stem.toLowerCase().slice(0, 80);
-      if (seenStems.has(dedupKey)) {
-        filteredNoise.push(`Câu trùng lặp: ${stem.slice(0, 45)}...`);
-        continue;
-      }
-      seenStems.add(dedupKey);
 
       questions.push({
         order: questions.length + 1,
