@@ -28,6 +28,7 @@ import { ExamAnswerKeyModal } from './components/ExamAnswerKeyModal';
 import { ExamRoom } from './components/ExamRoom';
 import { QuestionBankView } from './components/QuestionBankView';
 import { HistoryView, RevisionBankView } from './components/RevisionAndHistory';
+import { StudentPracticeView } from './components/StudentPracticeView';
 import { SAMPLE_EXAMS } from './data/sampleExams';
 import { auth, isUserAdmin, signInWithGoogle, signOutUser } from './firebase';
 import {
@@ -59,7 +60,15 @@ import {
   resolveExamFormat,
 } from './utils/examParser';
 
-type AppTab = 'library' | 'questions' | 'classes' | 'revision' | 'history' | 'mistakes' | 'admin';
+type AppTab =
+  | 'library'
+  | 'questions'
+  | 'practice'
+  | 'classes'
+  | 'revision'
+  | 'history'
+  | 'mistakes'
+  | 'admin';
 
 function MainApp() {
   const [user, setUser] = useState<User | null>(null);
@@ -280,6 +289,7 @@ function MainApp() {
         correctCount: grading.correctCount,
         totalCount: grading.totalCount,
         durationSeconds,
+        answersSummary: JSON.stringify(answers),
         createdAt: new Date(),
       };
       setAttempts((prev) => [localAttempt, ...prev]);
@@ -449,12 +459,12 @@ function MainApp() {
     }
     if (nextRole === 'student') {
       setActiveTab((prev) =>
-        prev === 'admin' || prev === 'mistakes' ? 'library' : prev,
+        prev === 'admin' || prev === 'mistakes' || prev === 'questions' ? 'library' : prev,
       );
       showToast('Đã chuyển sang chế độ Học sinh. Bạn có thể tự do quay lại chế độ Admin bất kỳ lúc nào.');
     } else {
       setActiveTab((prev) =>
-        prev === 'revision' || prev === 'history' ? 'library' : prev,
+        prev === 'revision' || prev === 'history' || prev === 'practice' ? 'library' : prev,
       );
       showToast('Đã quay lại chế độ Admin.');
     }
@@ -462,7 +472,9 @@ function MainApp() {
 
   const navItems: Array<{ id: AppTab; label: string }> = [
     { id: 'library', label: 'Kho đề thi' },
-    { id: 'questions', label: 'Ngân hàng câu' },
+    ...(adminFlag
+      ? ([{ id: 'questions', label: 'Ngân hàng câu' }] as const)
+      : ([{ id: 'practice', label: 'Luyện tập' }] as const)),
     { id: 'classes', label: 'Lớp học' },
     ...(!adminFlag
       ? ([
@@ -921,7 +933,7 @@ function MainApp() {
           </div>
         )}
 
-        {activeTab === 'questions' && (
+        {activeTab === 'questions' && adminFlag && (
           <QuestionBankView
             exams={allExams}
             user={user}
@@ -936,6 +948,35 @@ function MainApp() {
               setImportedBankQuestions(questions);
               setActiveTab('admin');
             }}
+          />
+        )}
+
+        {activeTab === 'practice' && !adminFlag && (
+          <StudentPracticeView
+            user={user}
+            exams={allExams}
+            attempts={attempts}
+            wrongQuestions={wrongQuestions}
+            onStartDrillExam={handleStartTopicDrillExam}
+            onToggleMastered={async (item) => {
+              if (user) {
+                await toggleWrongQuestionMastered(user.uid, item);
+                await loadUserWorkspaceData(user);
+              } else {
+                setWrongQuestions((prev) =>
+                  prev.map((w) => (w.id === item.id ? { ...w, mastered: !w.mastered } : w)),
+                );
+              }
+            }}
+            onRemoveWrongItem={async (itemId) => {
+              if (user) {
+                await removeWrongQuestion(user.uid, itemId);
+                await loadUserWorkspaceData(user);
+              } else {
+                setWrongQuestions((prev) => prev.filter((w) => w.id !== itemId));
+              }
+            }}
+            onRequestSignIn={handleSignIn}
           />
         )}
 
