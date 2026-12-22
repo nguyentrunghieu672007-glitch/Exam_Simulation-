@@ -147,6 +147,7 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
   const [previewDetailModal, setPreviewDetailModal] = useState<{
     exam: Exam;
     questions: ExamQuestion[];
+    teacherAssetExam: Pick<Exam, 'id' | 'isPersonal' | 'isSample'> & { sourceExamId?: string };
   } | null>(null);
   const [loadingPreviewExamId, setLoadingPreviewExamId] = useState<string | null>(null);
 
@@ -1039,7 +1040,41 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
         onNotify('Không tìm thấy câu hỏi nào trong đề thi này.');
         return;
       }
-      setPreviewDetailModal({ exam: targetExam, questions: loaded });
+      const resolvedSource =
+        (sourceExamId
+          ? availableExams.find(
+              (e) =>
+                e.id === sourceExamId ||
+                e.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120) === sourceExamId,
+            )
+          : undefined) ||
+        availableExams.find(
+          (e) => normalizeTitleKey(e.title) === normalizeTitleKey(targetExam.title),
+        );
+
+      const teacherAssetExam: Pick<Exam, 'id' | 'isPersonal' | 'isSample'> & {
+        sourceExamId?: string;
+      } = resolvedSource
+        ? {
+            id: resolvedSource.id,
+            isPersonal: resolvedSource.isPersonal,
+            isSample: resolvedSource.isSample,
+            sourceExamId: sourceExamId || resolvedSource.id,
+          }
+        : sourceExamId
+          ? {
+              id: sourceExamId,
+              isPersonal: targetExam.isPersonal,
+              isSample: false,
+              sourceExamId,
+            }
+          : {
+              id: targetExam.id,
+              isPersonal: targetExam.isPersonal,
+              isSample: targetExam.isSample,
+            };
+
+      setPreviewDetailModal({ exam: targetExam, questions: loaded, teacherAssetExam });
     } catch (err) {
       onNotify(formatFirestoreUiError(err, 'Không thể tải thông tin chi tiết của đề thi.'));
     } finally {
@@ -3032,6 +3067,7 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
         <AdminExamDetailModal
           exam={previewDetailModal.exam}
           questions={previewDetailModal.questions}
+          teacherAssetExam={previewDetailModal.teacherAssetExam}
           user={user}
           initialTab="info"
           onClose={() => setPreviewDetailModal(null)}

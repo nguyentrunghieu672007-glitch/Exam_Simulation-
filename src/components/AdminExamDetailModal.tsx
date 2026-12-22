@@ -62,6 +62,7 @@ interface AdminExamDetailModalProps {
   onEditExam?: (exam: Exam) => void;
   onPreviewInExamRoom?: (exam: Exam, questions: ExamQuestion[]) => void;
   onTeacherAssetChanged?: (examId: string, asset: TeacherAnswerAsset | null) => void;
+  teacherAssetExam?: Pick<Exam, 'id' | 'isPersonal' | 'isSample'> & { sourceExamId?: string };
   initialTab?: DetailTab;
 }
 
@@ -120,9 +121,14 @@ export const AdminExamDetailModal: React.FC<AdminExamDetailModalProps> = ({
   onEditExam,
   onPreviewInExamRoom,
   onTeacherAssetChanged,
+  teacherAssetExam,
   initialTab = 'questions',
 }) => {
   const isAdmin = isUserAdmin(user);
+  const resolvedTeacherAssetExam = useMemo(
+    () => teacherAssetExam || exam,
+    [teacherAssetExam, exam],
+  );
 
   const [activeTab, setActiveTab] = useState<DetailTab>(initialTab);
   const [partFilter, setPartFilter] = useState<'all' | 'I' | 'II' | 'III' | 'TL'>('all');
@@ -152,14 +158,14 @@ export const AdminExamDetailModal: React.FC<AdminExamDetailModalProps> = ({
   }, [questions]);
 
   useEffect(() => {
-    if (!isAdmin || !user || exam.isSample) {
+    if (!isAdmin || !user || resolvedTeacherAssetExam.isSample) {
       setTeacherAsset(null);
       return;
     }
     let cancelled = false;
     setLoadingTeacherAsset(true);
     setTeacherAssetError(null);
-    fetchTeacherAnswerAsset(user, exam)
+    fetchTeacherAnswerAsset(user, resolvedTeacherAssetExam)
       .then((asset) => {
         if (!cancelled) {
           setTeacherAsset(asset);
@@ -181,7 +187,7 @@ export const AdminExamDetailModal: React.FC<AdminExamDetailModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [exam, isAdmin, user]);
+  }, [resolvedTeacherAssetExam, isAdmin, user]);
 
   const counts = useMemo(() => buildExamSummaryCounts(questions), [questions]);
   const resolvedFormat = resolveExamFormat(exam, questions);
@@ -246,9 +252,9 @@ export const AdminExamDetailModal: React.FC<AdminExamDetailModalProps> = ({
     setTeacherAssetNotice(null);
     try {
       const uploaded = await uploadTeacherAnswerFile(file, user.uid);
-      await saveTeacherAnswerAsset(user, exam, uploaded);
+      await saveTeacherAnswerAsset(user, resolvedTeacherAssetExam, uploaded);
       setTeacherAsset(uploaded);
-      onTeacherAssetChanged?.(exam.id, uploaded);
+      onTeacherAssetChanged?.(resolvedTeacherAssetExam.id, uploaded);
       setTeacherAssetNotice(
         `Đã lưu file đáp án giảng viên "${uploaded.fileName}" (chỉ Admin xem thấy).`,
       );
@@ -292,11 +298,11 @@ export const AdminExamDetailModal: React.FC<AdminExamDetailModalProps> = ({
     setTeacherAssetError(null);
     setTeacherAssetNotice(null);
     try {
-      await saveTeacherAnswerAsset(user, exam, asset);
+      await saveTeacherAnswerAsset(user, resolvedTeacherAssetExam, asset);
       setTeacherAsset(asset);
       setTeacherAssetUrlInput('');
       setTeacherAssetNameInput('');
-      onTeacherAssetChanged?.(exam.id, asset);
+      onTeacherAssetChanged?.(resolvedTeacherAssetExam.id, asset);
       setTeacherAssetNotice('Đã gắn đường dẫn file đáp án giảng viên (chỉ Admin xem thấy).');
     } catch (err) {
       setTeacherAssetError(
@@ -308,14 +314,14 @@ export const AdminExamDetailModal: React.FC<AdminExamDetailModalProps> = ({
   };
 
   const handleDeleteTeacherAsset = async () => {
-    if (!user || exam.isSample || !teacherAsset) return;
+    if (!user || resolvedTeacherAssetExam.isSample || !teacherAsset) return;
     setSavingTeacherAsset(true);
     setTeacherAssetError(null);
     setTeacherAssetNotice(null);
     try {
-      await deleteTeacherAnswerAsset(user, exam);
+      await deleteTeacherAnswerAsset(user, resolvedTeacherAssetExam);
       setTeacherAsset(null);
-      onTeacherAssetChanged?.(exam.id, null);
+      onTeacherAssetChanged?.(resolvedTeacherAssetExam.id, null);
       setTeacherAssetNotice('Đã gỡ file đáp án giảng viên khỏi đề thi này.');
     } catch (err) {
       setTeacherAssetError(
@@ -923,7 +929,7 @@ export const AdminExamDetailModal: React.FC<AdminExamDetailModalProps> = ({
                 </div>
               )}
 
-              {exam.isSample ? (
+              {resolvedTeacherAssetExam.isSample ? (
                 <div className="bg-white border border-slate-200 rounded-xl p-6 text-xs text-slate-500">
                   Đây là đề mẫu hệ thống chỉ đọc. Hãy lưu thành đề mới trong mục Quản trị đề để đính kèm file đáp án giảng viên.
                 </div>
@@ -957,6 +963,16 @@ export const AdminExamDetailModal: React.FC<AdminExamDetailModalProps> = ({
                                 </>
                               )}
                             </div>
+                            {!safeTeacherHref.startsWith('data:') && (
+                              <a
+                                href={safeTeacherHref}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="block text-xs text-blue-700 hover:underline break-all pt-0.5"
+                              >
+                                {safeTeacherHref}
+                              </a>
+                            )}
                           </div>
                         </div>
 
@@ -995,13 +1011,23 @@ export const AdminExamDetailModal: React.FC<AdminExamDetailModalProps> = ({
                       </div>
 
                       {isPdfAsset(teacherAsset) ? (
-                        <div className="rounded-xl border border-slate-200 overflow-hidden bg-slate-100">
-                          <iframe
-                            src={safeTeacherHref}
-                            title={`Xem trước ${teacherAsset.fileName}`}
-                            className="w-full h-[460px] bg-white"
-                          />
-                        </div>
+                        (() => {
+                          const driveMatch = safeTeacherHref.match(
+                            /drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i,
+                          );
+                          const embedSrc = driveMatch
+                            ? `https://drive.google.com/file/d/${driveMatch[1]}/preview`
+                            : safeTeacherHref;
+                          return (
+                            <div className="rounded-xl border border-slate-200 overflow-hidden bg-slate-100">
+                              <iframe
+                                src={embedSrc}
+                                title={`Xem trước ${teacherAsset.fileName}`}
+                                className="w-full h-[460px] bg-white"
+                              />
+                            </div>
+                          );
+                        })()
                       ) : (
                         <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600 flex items-center gap-2.5">
                           <FileCheck2 className="w-4 h-4 text-blue-700 shrink-0" />

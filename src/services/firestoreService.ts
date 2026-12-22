@@ -3198,17 +3198,44 @@ function getTeacherAnswerAssetDocInfo(
 
 export async function fetchTeacherAnswerAsset(
   user: User | null,
-  exam: Pick<Exam, 'id' | 'isPersonal' | 'isSample'>,
+  exam: Pick<Exam, 'id' | 'isPersonal' | 'isSample'> & { sourceExamId?: string },
 ): Promise<TeacherAnswerAsset | null> {
-  if (!user || !isUserAdmin(user) || exam.isSample) return null;
-  const { path, ref } = getTeacherAnswerAssetDocInfo(user, exam);
-  try {
-    const snap = await getDoc(ref);
-    if (!snap.exists()) return null;
-    return snap.data() as TeacherAnswerAsset;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, path);
+  if (!user || !isUserAdmin(user) || (exam.isSample && !exam.sourceExamId)) return null;
+
+  const candidates: Array<{ id: string; isPersonal: boolean }> = [];
+  const pushUnique = (id?: string, isPersonal = false) => {
+    if (!id) return;
+    const safeId = sanitizeId(id);
+    if (!candidates.some((c) => sanitizeId(c.id) === safeId && c.isPersonal === isPersonal)) {
+      candidates.push({ id: safeId, isPersonal });
+    }
+  };
+
+  pushUnique(exam.id, Boolean(exam.isPersonal));
+  if (exam.sourceExamId) {
+    pushUnique(exam.sourceExamId, Boolean(exam.isPersonal));
+    pushUnique(exam.sourceExamId, !exam.isPersonal);
   }
+  pushUnique(exam.id, !exam.isPersonal);
+
+  let lastError: unknown = null;
+  let lastPath = '';
+  for (const candidate of candidates) {
+    const { path, ref } = getTeacherAnswerAssetDocInfo(user, candidate);
+    lastPath = path;
+    try {
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        return snap.data() as TeacherAnswerAsset;
+      }
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  if (lastError) {
+    handleFirestoreError(lastError, OperationType.GET, lastPath);
+  }
+  return null;
 }
 
 function clampUtf8(input: string, maxBytes: number): string {
