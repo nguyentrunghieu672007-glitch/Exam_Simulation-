@@ -28,6 +28,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { formatFirestoreUiError, isUserAdmin } from '../firebase';
+import { AdminExamDetailModal } from './AdminExamDetailModal';
 import { MathText } from './MathText';
 import { ScoreProgressChart } from './ScoreProgressChart';
 import {
@@ -143,6 +144,11 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
   const [editingLegacyMistakes, setEditingLegacyMistakes] = useState(false);
   const [manualWrongIds, setManualWrongIds] = useState<string[]>([]);
   const [savingManualMistakes, setSavingManualMistakes] = useState(false);
+  const [previewDetailModal, setPreviewDetailModal] = useState<{
+    exam: Exam;
+    questions: ExamQuestion[];
+  } | null>(null);
+  const [loadingPreviewExamId, setLoadingPreviewExamId] = useState<string | null>(null);
 
   // Student state
   const [enrolledClasses, setEnrolledClasses] = useState<StudentEnrolledClass[]>([]);
@@ -1015,6 +1021,32 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
     }
   };
 
+  const handlePreviewExamDetail = async (targetExam: Exam, sourceExamId?: string) => {
+    setLoadingPreviewExamId(targetExam.id);
+    try {
+      let loaded = await fetchExamQuestions(targetExam, user.uid).catch(() => []);
+      if (loaded.length === 0 && sourceExamId) {
+        const sourceFromList = availableExams.find((e) => e.id === sourceExamId);
+        const sourceCandidate: Exam = sourceFromList || {
+          ...targetExam,
+          id: sourceExamId,
+          classId: undefined,
+          assignmentId: undefined,
+        };
+        loaded = await fetchExamQuestions(sourceCandidate, user.uid).catch(() => []);
+      }
+      if (loaded.length === 0) {
+        onNotify('Không tìm thấy câu hỏi nào trong đề thi này.');
+        return;
+      }
+      setPreviewDetailModal({ exam: targetExam, questions: loaded });
+    } catch (err) {
+      onNotify(formatFirestoreUiError(err, 'Không thể tải thông tin chi tiết của đề thi.'));
+    } finally {
+      setLoadingPreviewExamId((cur) => (cur === targetExam.id ? null : cur));
+    }
+  };
+
   const handleToggleAssignmentExplanationVisibility = async (asg: ClassAssignment) => {
     if (!selectedClassroom) return;
     const nextVisible = !(asg.showExplanationToStudent !== false);
@@ -1651,16 +1683,25 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                                     </button>
                                     <button
                                       type="button"
+                                      disabled={loadingPreviewExamId === asg.id}
                                       onClick={() =>
-                                        onStartAssignedExam({
-                                          ...asg,
-                                          classId: selectedClassroom.id,
-                                          assignmentId: asg.id,
-                                        })
+                                        handlePreviewExamDetail(
+                                          {
+                                            ...asg,
+                                            classId: selectedClassroom.id,
+                                            assignmentId: asg.id,
+                                          },
+                                          asg.sourceExamId,
+                                        )
                                       }
-                                      className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
                                     >
-                                      Xem thử đề
+                                      <Eye className="w-3.5 h-3.5 text-blue-700" />
+                                      <span>
+                                        {loadingPreviewExamId === asg.id
+                                          ? 'Đang mở...'
+                                          : 'Xem thử đề'}
+                                      </span>
                                     </button>
                                     <button
                                       type="button"
@@ -1808,10 +1849,16 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                                   <div className="flex flex-wrap items-center gap-2 shrink-0">
                                     <button
                                       type="button"
-                                      onClick={() => onStartAssignedExam(ex)}
-                                      className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                                      disabled={loadingPreviewExamId === ex.id}
+                                      onClick={() => handlePreviewExamDetail(ex)}
+                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
                                     >
-                                      Xem thử đề
+                                      <Eye className="w-3.5 h-3.5 text-blue-700" />
+                                      <span>
+                                        {loadingPreviewExamId === ex.id
+                                          ? 'Đang mở...'
+                                          : 'Xem thử đề'}
+                                      </span>
                                     </button>
                                     <button
                                       type="button"
@@ -2980,6 +3027,16 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+      {previewDetailModal && (
+        <AdminExamDetailModal
+          exam={previewDetailModal.exam}
+          questions={previewDetailModal.questions}
+          user={user}
+          initialTab="info"
+          onClose={() => setPreviewDetailModal(null)}
+          onPreviewInExamRoom={(target) => onStartAssignedExam(target)}
+        />
       )}
     </div>
   );

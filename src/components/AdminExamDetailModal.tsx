@@ -62,6 +62,7 @@ interface AdminExamDetailModalProps {
   onEditExam?: (exam: Exam) => void;
   onPreviewInExamRoom?: (exam: Exam, questions: ExamQuestion[]) => void;
   onTeacherAssetChanged?: (examId: string, asset: TeacherAnswerAsset | null) => void;
+  initialTab?: DetailTab;
 }
 
 type DetailTab = 'questions' | 'info' | 'answerKey' | 'teacherFile';
@@ -119,10 +120,11 @@ export const AdminExamDetailModal: React.FC<AdminExamDetailModalProps> = ({
   onEditExam,
   onPreviewInExamRoom,
   onTeacherAssetChanged,
+  initialTab = 'questions',
 }) => {
   const isAdmin = isUserAdmin(user);
 
-  const [activeTab, setActiveTab] = useState<DetailTab>('questions');
+  const [activeTab, setActiveTab] = useState<DetailTab>(initialTab);
   const [partFilter, setPartFilter] = useState<'all' | 'I' | 'II' | 'III' | 'TL'>('all');
   const [showCorrectAnswers, setShowCorrectAnswers] = useState(true);
   const [showExplanations, setShowExplanations] = useState(true);
@@ -753,7 +755,9 @@ export const AdminExamDetailModal: React.FC<AdminExamDetailModalProps> = ({
                     <dd className="font-semibold text-slate-900">
                       {exam.showScoreToStudent === false
                         ? 'Ẩn điểm & đáp án sau khi nộp'
-                        : 'Cho phép xem điểm, đáp án & lời giải'}
+                        : exam.showExplanationToStudent === false
+                          ? 'Hiện điểm, ẩn lời giải chi tiết'
+                          : 'Cho phép xem điểm, đáp án & lời giải'}
                     </dd>
                   </div>
                   <div className="space-y-1">
