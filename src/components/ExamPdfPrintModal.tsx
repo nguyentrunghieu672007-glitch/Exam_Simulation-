@@ -151,16 +151,18 @@ export const ExamPdfPrintModal: React.FC<ExamPdfPrintModalProps> = ({
                       ? 'ĐỀ KIỂM TRA TỔNG HỢP'
                       : 'ĐỀ LUYỆN TẬP CHUẨN THPT 2025'}
               </div>
-              <div
-                style={{
-                  fontSize: '12px',
-                  fontWeight: 700,
-                  textTransform: 'uppercase',
-                  marginTop: '2px',
-                }}
-              >
-                {getGradeLabel(grade)}
-              </div>
+              {grade !== 'THPTQG' && (
+                <div
+                  style={{
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    textTransform: 'uppercase',
+                    marginTop: '2px',
+                  }}
+                >
+                  {getGradeLabel(grade)}
+                </div>
+              )}
               <div
                 style={{
                   width: '90px',
