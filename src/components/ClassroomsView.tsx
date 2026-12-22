@@ -16,6 +16,7 @@ import {
   LogIn,
   Plus,
   RefreshCw,
+  Search,
   Send,
   Trash2,
   TrendingUp,
@@ -96,9 +97,9 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
   // Teacher state
   const [teacherClasses, setTeacherClasses] = useState<Classroom[]>([]);
   const [selectedClassId, setSelectedClassId] = useState<string | null>(null);
-  const [teacherSubTab, setTeacherSubTab] = useState<'assignments' | 'students' | 'scores'>(
-    'assignments',
-  );
+  const [teacherSubTab, setTeacherSubTab] = useState<
+    'assignments' | 'unassigned' | 'students' | 'scores'
+  >('assignments');
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [newClassName, setNewClassName] = useState('');
   const [newClassSubject, setNewClassSubject] = useState('Toán');
@@ -121,6 +122,9 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
   const [assignShowScore, setAssignShowScore] = useState(true);
   const [assignShowExplanation, setAssignShowExplanation] = useState(true);
   const [assigningExam, setAssigningExam] = useState(false);
+  const [quickAssigningExamId, setQuickAssigningExamId] = useState<string | null>(null);
+  const [unassignedSearch, setUnassignedSearch] = useState('');
+  const [unassignedSubject, setUnassignedSubject] = useState('Tất cả');
   const [scoreFilterAssignmentId, setScoreFilterAssignmentId] = useState<string>('all');
   const [selectedProgressStudentUid, setSelectedProgressStudentUid] = useState<string>('');
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
@@ -291,6 +295,47 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
     () => rosterInvites.filter((inv) => inv.status === 'pending'),
     [rosterInvites],
   );
+
+  const assignedExamIds = useMemo(() => {
+    const ids = new Set<string>();
+    rosterAssignments.forEach((asg) => {
+      if (asg.sourceExamId) ids.add(asg.sourceExamId);
+      if (asg.id) ids.add(asg.id);
+    });
+    return ids;
+  }, [rosterAssignments]);
+
+  const isExamAssignedToClass = useCallback(
+    (exam: Exam): boolean => {
+      const sanitizedId = exam.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+      return assignedExamIds.has(exam.id) || assignedExamIds.has(sanitizedId);
+    },
+    [assignedExamIds],
+  );
+
+  const unassignedExams = useMemo(
+    () => availableExams.filter((ex) => !isExamAssignedToClass(ex)),
+    [availableExams, isExamAssignedToClass],
+  );
+
+  const unassignedSubjects = useMemo(() => {
+    const set = new Set<string>(['Tất cả']);
+    unassignedExams.forEach((ex) => set.add(ex.subject));
+    return Array.from(set);
+  }, [unassignedExams]);
+
+  const filteredUnassignedExams = useMemo(() => {
+    const q = unassignedSearch.trim().toLowerCase();
+    return unassignedExams.filter((ex) => {
+      if (unassignedSubject !== 'Tất cả' && ex.subject !== unassignedSubject) return false;
+      if (!q) return true;
+      return (
+        ex.title.toLowerCase().includes(q) ||
+        ex.subject.toLowerCase().includes(q) ||
+        (ex.sourceCode || '').toLowerCase().includes(q)
+      );
+    });
+  }, [unassignedExams, unassignedSearch, unassignedSubject]);
 
   const filteredSubmissions = useMemo(() => {
     if (scoreFilterAssignmentId === 'all') return rosterSubmissions;
@@ -930,6 +975,27 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
     }
   };
 
+  const handleQuickAssignExam = async (sourceExam: Exam) => {
+    if (!selectedClassroom) return;
+    setQuickAssigningExamId(sourceExam.id);
+    try {
+      await assignExamToClass({
+        user,
+        classroom: selectedClassroom,
+        sourceExam,
+        dueDateLabel: assignDueLabel,
+        showScoreToStudent: assignShowScore,
+        showExplanationToStudent: assignShowExplanation,
+      });
+      await Promise.all([loadTeacherRoster(selectedClassroom.id), loadOverview()]);
+      onNotify(`Đã giao đề "${sourceExam.title}" cho lớp ${selectedClassroom.name}.`);
+    } catch (err) {
+      onNotify(formatFirestoreUiError(err, 'Không thể giao đề cho lớp.'));
+    } finally {
+      setQuickAssigningExamId(null);
+    }
+  };
+
   const handleToggleAssignmentScoreVisibility = async (asg: ClassAssignment) => {
     if (!selectedClassroom) return;
     const nextVisible = !(asg.showScoreToStudent !== false);
@@ -1384,12 +1450,16 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                 </div>
 
                 {/* Sub-tabs */}
-                <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg max-w-full">
                   {(
                     [
                       {
                         id: 'assignments',
                         label: `Đề thi đã giao (${rosterAssignments.length})`,
+                      },
+                      {
+                        id: 'unassigned',
+                        label: `Đề chưa giao (${unassignedExams.length})`,
                       },
                       {
                         id: 'students',
@@ -1407,7 +1477,7 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                       key={tab.id}
                       type="button"
                       onClick={() => setTeacherSubTab(tab.id)}
-                      className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 tabular-nums ${
                         teacherSubTab === tab.id
                           ? 'bg-white text-slate-900 shadow-sm'
                           : 'text-slate-600 hover:text-slate-900'
@@ -1442,7 +1512,8 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                             >
                               {availableExams.map((ex) => (
                                 <option key={ex.id} value={ex.id}>
-                                  {ex.title} ({ex.subject} · {ex.totalQuestions} câu)
+                                  {ex.title} ({ex.subject} · {ex.totalQuestions} câu
+                                  {isExamAssignedToClass(ex) ? ' · Đã giao' : ''})
                                 </option>
                               ))}
                             </select>
@@ -1612,7 +1683,155 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                       </div>
                     )}
 
-                    {/* SUB-TAB 2: STUDENTS, APPROVAL QUEUE & BULK EMAIL ADD */}
+                    {/* SUB-TAB 2: UNASSIGNED EXAMS */}
+                    {teacherSubTab === 'unassigned' && (
+                      <div className="space-y-4">
+                        <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="text-xs font-semibold text-slate-700">
+                              Các đề trong kho chưa giao cho lớp {selectedClassroom.name} (
+                              {unassignedExams.length})
+                            </div>
+                            <span className="text-xs text-slate-500">
+                              Tùy chỉnh mặc định rồi bấm &quot;Giao cho lớp&quot; ở từng đề
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                            <div className="md:col-span-5 relative">
+                              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                              <input
+                                type="text"
+                                value={unassignedSearch}
+                                onChange={(e) => setUnassignedSearch(e.target.value)}
+                                placeholder="Tìm tên đề, môn học, mã đề..."
+                                className="w-full pl-9 pr-3 py-2 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                              />
+                            </div>
+                            <select
+                              value={unassignedSubject}
+                              onChange={(e) => setUnassignedSubject(e.target.value)}
+                              className="md:col-span-3 px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
+                            >
+                              {unassignedSubjects.map((sub) => (
+                                <option key={sub} value={sub}>
+                                  {sub === 'Tất cả' ? 'Tất cả môn học' : sub}
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              type="text"
+                              value={assignDueLabel}
+                              onChange={(e) => setAssignDueLabel(e.target.value)}
+                              placeholder="Hạn nộp mặc định (tùy chọn)"
+                              maxLength={80}
+                              className="md:col-span-4 px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
+                            />
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-1 border-t border-slate-200/70">
+                            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer select-none">
+                              <input
+                                type="checkbox"
+                                checked={assignShowScore}
+                                onChange={(e) => setAssignShowScore(e.target.checked)}
+                                className="rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                              />
+                              <span>Cho phép học sinh xem điểm ngay sau khi nộp</span>
+                            </label>
+                            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer select-none">
+                              <input
+                                type="checkbox"
+                                checked={assignShowExplanation}
+                                onChange={(e) => setAssignShowExplanation(e.target.checked)}
+                                className="rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                              />
+                              <span>Cho phép hiện lời giải chi tiết sau khi nộp bài</span>
+                            </label>
+                          </div>
+                        </div>
+
+                        {unassignedExams.length === 0 ? (
+                          <div className="py-10 text-center text-sm text-slate-500 border border-dashed border-slate-200 rounded-lg">
+                            Tất cả đề thi trong kho hiện tại đã được giao cho lớp này.
+                          </div>
+                        ) : filteredUnassignedExams.length === 0 ? (
+                          <div className="py-8 text-center text-sm text-slate-500 border border-dashed border-slate-200 rounded-lg">
+                            Không tìm thấy đề chưa giao phù hợp với bộ lọc hiện tại.
+                          </div>
+                        ) : (
+                          <div className="space-y-3">
+                            {filteredUnassignedExams.map((ex) => {
+                              const isAssigningThis = quickAssigningExamId === ex.id;
+                              return (
+                                <div
+                                  key={ex.id}
+                                  className="p-4 rounded-xl border border-slate-200 bg-white hover:border-slate-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors"
+                                >
+                                  <div className="space-y-1 min-w-0">
+                                    <div className="font-display font-bold text-sm text-slate-900 truncate">
+                                      {ex.title}
+                                    </div>
+                                    <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2 tabular-nums">
+                                      <span className="text-blue-700 font-medium">{ex.subject}</span>
+                                      <span aria-hidden="true">·</span>
+                                      <span>{getGradeLabel(ex.grade)}</span>
+                                      <span aria-hidden="true">·</span>
+                                      <span>{ex.durationMinutes} phút</span>
+                                      <span aria-hidden="true">·</span>
+                                      <span className="font-medium text-slate-700">
+                                        {getExamFormatLabel(resolveExamFormat(ex))}
+                                      </span>
+                                      <span aria-hidden="true">·</span>
+                                      <span>{formatExamStructureSummary(ex)}</span>
+                                      {ex.isSample && (
+                                        <>
+                                          <span aria-hidden="true">·</span>
+                                          <span className="text-slate-400">Đề mẫu</span>
+                                        </>
+                                      )}
+                                      {ex.isPersonal && (
+                                        <>
+                                          <span aria-hidden="true">·</span>
+                                          <span className="text-slate-500">Đề cá nhân</span>
+                                        </>
+                                      )}
+                                      {ex.status === 'draft' && (
+                                        <>
+                                          <span aria-hidden="true">·</span>
+                                          <span className="text-amber-700 font-medium">Bản nháp</span>
+                                        </>
+                                      )}
+                                    </div>
+                                  </div>
+
+                                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => onStartAssignedExam(ex)}
+                                      className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                                    >
+                                      Xem thử đề
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={Boolean(quickAssigningExamId)}
+                                      onClick={() => handleQuickAssignExam(ex)}
+                                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-50 transition-colors whitespace-nowrap"
+                                    >
+                                      <Plus className="w-3.5 h-3.5" />
+                                      <span>{isAssigningThis ? 'Đang giao...' : 'Giao cho lớp'}</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* SUB-TAB 3: STUDENTS, APPROVAL QUEUE & BULK EMAIL ADD */}
                     {teacherSubTab === 'students' && (
                       <div className="space-y-6">
                         {/* Pending Join Requests via Class Code */}
