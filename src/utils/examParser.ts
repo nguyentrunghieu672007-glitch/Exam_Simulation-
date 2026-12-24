@@ -85,7 +85,7 @@ export const EXAM_FORMAT_OPTIONS: Array<{
     label: 'Form Tổng hợp (Trắc nghiệm, Đúng/Sai, Trả lời ngắn, Tự luận)',
     shortLabel: 'Form Tổng hợp',
     description:
-      'Hỗ trợ đầy đủ 4 dạng câu hỏi trong cùng một đề: Trắc nghiệm ABCD · Đúng/Sai · Trả lời ngắn · Tự luận.',
+      'Trắc nghiệm ABCD (0,25đ/câu) · Trả lời ngắn (0,5đ/câu) · Đúng/Sai (1đ: sai 1 ý -0,5 · sai 2 ý -0,75 · sai 3 ý -0,9 · sai 4 ý 0đ) · Tự luận.',
   },
 ];
 
@@ -166,10 +166,7 @@ export function gradeExam(
     const ans = answers[q.id] || {};
     const defaultPts = getThpt2025MaxPoints(q.type);
     const customPts = typeof q.points === 'number' && q.points > 0 ? q.points : defaultPts;
-    const qMax =
-      effectiveFormat === 'thpt_2025' && q.type !== 'essay'
-        ? defaultPts
-        : customPts;
+    const qMax = q.type === 'essay' || q.part === 'TL' ? customPts : defaultPts;
     maxScore += qMax;
 
     if (q.type === 'essay' || q.part === 'TL') {

@@ -64,6 +64,7 @@ import {
   getExamFormatLabel,
   getGradeLabel,
   getSafeAnswerFileHref,
+  getThpt2025MaxPoints,
   isValidShortAnswerFormat,
   MATH_TOPIC_TAGS,
   parseAnswerKeyLocal,
@@ -965,26 +966,20 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
   const totalExamPoints = useMemo(
     () =>
       Number(
-        questions.reduce((sum, q) => sum + (Number(q.points) > 0 ? Number(q.points) : 0), 0).toFixed(2),
+        questions
+          .reduce((sum, q) => {
+            const pts =
+              q.type === 'essay' || q.part === 'TL'
+                ? Number(q.points) > 0
+                  ? Number(q.points)
+                  : 1.0
+                : getThpt2025MaxPoints(q.type);
+            return sum + pts;
+          }, 0)
+          .toFixed(2),
       ),
     [questions],
   );
-
-  const handleDistributeTenPoints = () => {
-    if (questions.length === 0) return;
-    const count = questions.length;
-    const base = Math.floor((10 / count) * 100) / 100;
-    const remainder = Number((10 - base * (count - 1)).toFixed(2));
-    setQuestions((prev) =>
-      prev.map((q, idx) => ({
-        ...q,
-        points: idx === count - 1 ? remainder : base,
-      })),
-    );
-    setParseStatusMsg(
-      `Đã chia đều tổng thang 10 điểm cho ${count} câu (${base} điểm/câu).`,
-    );
-  };
 
   const addBlankQuestion = (type: QuestionType) => {
     const part: ExamPart =
@@ -1089,6 +1084,12 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     try {
       const normalizedQs = reindexQuestions(questions).map((q) => ({
         ...q,
+        points:
+          q.type === 'essay' || q.part === 'TL'
+            ? Number(q.points) > 0
+              ? Number(q.points)
+              : 1.0
+            : getThpt2025MaxPoints(q.type),
         topic: q.topic?.trim() || getEffectiveQuestionTopic(q, subject),
       }));
       const counts = buildExamSummaryCounts(normalizedQs);
@@ -2031,14 +2032,9 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                   <strong className="font-mono-code text-blue-700">{totalExamPoints}đ</strong>
                 </span>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleDistributeTenPoints}
-                  className="px-2.5 py-1 rounded-md border border-blue-200 bg-white text-xs font-semibold text-blue-800 hover:bg-blue-50 whitespace-nowrap shrink-0"
-                >
-                  Chia đều thang 10đ
-                </button>
+              <div className="text-[11px] text-slate-600">
+                Thang điểm: <strong>TN 0,25đ</strong> · <strong>TL ngắn 0,5đ</strong> ·{' '}
+                <strong>Đúng/Sai 1đ</strong> (sai 1 ý -0,5 · sai 2 ý -0,75 · sai 3 ý -0,9 · sai 4 ý 0đ)
               </div>
             </div>
 
@@ -2402,7 +2398,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                         <option value="essay">Phần Tự luận (TL)</option>
                       </select>
 
-                      {(q.type === 'essay' || examFormat !== 'thpt_2025') && (
+                      {q.type === 'essay' || q.part === 'TL' ? (
                         <label className="inline-flex items-center gap-1 text-xs text-slate-600">
                           <span>Điểm:</span>
                           <input
@@ -2420,6 +2416,10 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                             className="w-16 px-2 py-1 rounded-md border border-slate-200 bg-white font-mono-code text-xs font-semibold text-slate-900 tabular-nums"
                           />
                         </label>
+                      ) : (
+                        <span className="px-2 py-1 rounded-md bg-slate-100 border border-slate-200 font-mono-code text-[11px] font-semibold text-slate-700 tabular-nums whitespace-nowrap">
+                          {getThpt2025MaxPoints(q.type)}đ
+                        </span>
                       )}
 
                       <select

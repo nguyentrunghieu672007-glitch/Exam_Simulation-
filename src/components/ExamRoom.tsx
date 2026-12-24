@@ -1257,7 +1257,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                             <p className="text-xs text-slate-500 mt-1">
                               {isPureEssay
                                 ? 'Đối chiếu lời giải chi tiết hoặc hướng dẫn chấm ở từng câu bên dưới.'
-                                : `Cấu trúc ${getExamFormatLabel(examFormat)} · Thang điểm tổng ${submittedResult.maxScore}đ.`}
+                                : `Trắc nghiệm: 0,25đ/câu · Trả lời ngắn: 0,5đ/câu · Đúng/Sai (1đ): sai 1 ý -0,5đ (còn 0,5đ), sai 2 ý -0,75đ (còn 0,25đ), sai 3 ý -0,9đ (còn 0,1đ), sai 4 ý 0đ.`}
                             </p>
                           </div>
                           <div className="flex items-baseline gap-2">
