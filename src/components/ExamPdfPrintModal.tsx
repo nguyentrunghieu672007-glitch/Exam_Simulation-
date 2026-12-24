@@ -230,8 +230,10 @@ export const ExamPdfPrintModal: React.FC<ExamPdfPrintModalProps> = ({
       list.push({
         id: `q_${q.id}`,
         render: () => {
+          const hasOptionImages = q.type === 'mcq' && q.options.some((opt) => Boolean(opt.imageUrl));
           const useSingleColumnOptions =
             q.type === 'mcq' &&
+            !hasOptionImages &&
             q.options.some((opt) => (opt.text || '').length > 42 || opt.text.includes('\\frac') || opt.text.includes('$$'));
 
           return (
@@ -279,7 +281,7 @@ export const ExamPdfPrintModal: React.FC<ExamPdfPrintModalProps> = ({
                     display: 'grid',
                     gridTemplateColumns: useSingleColumnOptions ? '1fr' : '1fr 1fr',
                     columnGap: '16px',
-                    rowGap: '4px',
+                    rowGap: hasOptionImages ? '10px' : '4px',
                   }}
                 >
                   {q.options.map((opt) => {
@@ -304,7 +306,21 @@ export const ExamPdfPrintModal: React.FC<ExamPdfPrintModalProps> = ({
                           {opt.key}.
                         </span>
                         <span style={{ flex: 1, minWidth: 0 }}>
-                          <MathText text={opt.text} />
+                          {opt.text && <MathText text={opt.text} />}
+                          {opt.imageUrl && (
+                            <img
+                              src={opt.imageUrl}
+                              alt={`Đáp án ${opt.key}`}
+                              style={{
+                                display: 'block',
+                                maxHeight: '115px',
+                                maxWidth: '100%',
+                                objectFit: 'contain',
+                                marginTop: opt.text ? '4px' : '0',
+                                borderRadius: '4px',
+                              }}
+                            />
+                          )}
                         </span>
                       </div>
                     );

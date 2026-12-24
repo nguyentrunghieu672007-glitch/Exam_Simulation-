@@ -1245,8 +1245,20 @@ const QuestionChoiceBreakdown: React.FC<QuestionChoiceBreakdownProps> = ({
                   className={`px-3 py-2 rounded-lg border text-xs sm:text-sm flex items-start gap-2 ${boxStyle}`}
                 >
                   <span className="font-mono-code font-bold shrink-0">{opt.key}.</span>
-                  <span className="flex-1 min-w-0">
-                    <MathText text={opt.text} />
+                  <span className="flex-1 min-w-0 space-y-1.5">
+                    {opt.text && (
+                      <span className="block">
+                        <MathText text={opt.text} />
+                      </span>
+                    )}
+                    {opt.imageUrl && (
+                      <img
+                        src={opt.imageUrl}
+                        alt={`Đáp án ${opt.key}`}
+                        referrerPolicy="no-referrer"
+                        className="max-h-32 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
+                      />
+                    )}
                   </span>
                   {isPicked && (
                     <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-red-700 text-white shrink-0">

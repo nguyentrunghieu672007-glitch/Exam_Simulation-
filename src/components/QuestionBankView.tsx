@@ -38,6 +38,7 @@ import type {
   QuestionType,
 } from '../types/exam';
 import {
+  compressOptionImage,
   compressQuestionImage,
   getEffectiveQuestionTopic,
   isValidShortAnswerFormat,
@@ -45,7 +46,7 @@ import {
   parseLatexExamLocal,
 } from '../utils/examParser';
 import { MathText } from './MathText';
-import { extractPastedImageFile, PasteImageField } from './PasteImageField';
+import { extractPastedImageFile, OptionImageControl, PasteImageField } from './PasteImageField';
 
 interface QuestionBankViewProps {
   exams: Exam[];
@@ -79,7 +80,7 @@ interface DraftBankQuestion {
   type: QuestionType;
   stem: string;
   imageUrl?: string;
-  options: Array<{ key: 'A' | 'B' | 'C' | 'D'; text: string }>;
+  options: Array<{ key: 'A' | 'B' | 'C' | 'D'; text: string; imageUrl?: string }>;
   correctOption: 'A' | 'B' | 'C' | 'D' | '';
   statements: Array<{ id: 'a' | 'b' | 'c' | 'd'; text: string; isTrue: boolean }>;
   shortAnswer: string;
@@ -1022,25 +1023,38 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                       <div className="text-sm text-slate-900 bg-white border border-slate-200 rounded-lg p-3 space-y-2.5">
                         <MathText text={draft.stem} />
 
-                        {draft.type === 'mcq' && draft.options.some((o) => o.text.trim()) && (
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-slate-100 text-xs">
-                            {draft.options.map((opt) => (
-                              <div
-                                key={opt.key}
-                                className={`flex items-start gap-1.5 px-2.5 py-1.5 rounded border ${
-                                  draft.correctOption === opt.key
-                                    ? 'border-emerald-300 bg-emerald-50/60 text-emerald-950'
-                                    : 'border-slate-200 bg-slate-50/50 text-slate-700'
-                                }`}
-                              >
-                                <span className="font-bold shrink-0">{opt.key}.</span>
-                                <div className="min-w-0 flex-1">
-                                  <MathText text={opt.text || '—'} />
+                        {draft.type === 'mcq' &&
+                          draft.options.some((o) => o.text.trim() || o.imageUrl) && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-slate-100 text-xs">
+                              {draft.options.map((opt) => (
+                                <div
+                                  key={opt.key}
+                                  className={`flex items-start gap-1.5 px-2.5 py-1.5 rounded border ${
+                                    draft.correctOption === opt.key
+                                      ? 'border-emerald-300 bg-emerald-50/60 text-emerald-950'
+                                      : 'border-slate-200 bg-slate-50/50 text-slate-700'
+                                  }`}
+                                >
+                                  <span className="font-bold shrink-0">{opt.key}.</span>
+                                  <div className="min-w-0 flex-1 space-y-1">
+                                    {opt.text ? (
+                                      <MathText text={opt.text} />
+                                    ) : !opt.imageUrl ? (
+                                      <span>—</span>
+                                    ) : null}
+                                    {opt.imageUrl && (
+                                      <img
+                                        src={opt.imageUrl}
+                                        alt={`Đáp án ${opt.key}`}
+                                        referrerPolicy="no-referrer"
+                                        className="max-h-28 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
+                                      />
+                                    )}
+                                  </div>
                                 </div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
+                              ))}
+                            </div>
+                          )}
 
                         {draft.type === 'true_false' && draft.statements.some((s) => s.text.trim()) && (
                           <div className="space-y-1 pt-2 border-t border-slate-100 text-xs">
@@ -1398,38 +1412,66 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                     return (
                       <div
                         key={opt.key}
-                        className={`flex items-center gap-2 p-2 rounded-lg border ${
+                        onPaste={(e) => {
+                          const file = extractPastedImageFile(e);
+                          if (!file) return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          void compressOptionImage(file).then((compressed) => {
+                            setManualDraft((prev) => ({
+                              ...prev,
+                              options: prev.options.map((o) =>
+                                o.key === opt.key ? { ...o, imageUrl: compressed } : o,
+                              ),
+                            }));
+                          });
+                        }}
+                        className={`p-2 rounded-lg border space-y-1.5 ${
                           isCorrect
                             ? 'border-emerald-500 bg-emerald-50/40'
                             : 'border-slate-200 bg-white'
                         }`}
                       >
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setManualDraft((prev) => ({ ...prev, correctOption: opt.key }))
-                          }
-                          className={`w-7 h-7 rounded-full text-xs font-bold shrink-0 ${
-                            isCorrect
-                              ? 'bg-emerald-600 text-white'
-                              : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                          }`}
-                        >
-                          {opt.key}
-                        </button>
-                        <input
-                          type="text"
-                          value={opt.text}
-                          onChange={(e) =>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setManualDraft((prev) => ({ ...prev, correctOption: opt.key }))
+                            }
+                            className={`w-7 h-7 rounded-full text-xs font-bold shrink-0 ${
+                              isCorrect
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                            }`}
+                          >
+                            {opt.key}
+                          </button>
+                          <input
+                            type="text"
+                            value={opt.text}
+                            onChange={(e) =>
+                              setManualDraft((prev) => ({
+                                ...prev,
+                                options: prev.options.map((o) =>
+                                  o.key === opt.key ? { ...o, text: e.target.value } : o,
+                                ),
+                              }))
+                            }
+                            placeholder={`Đáp án ${opt.key} (Ctrl+V để dán ảnh)`}
+                            className="flex-1 min-w-0 text-xs sm:text-sm text-slate-900 bg-transparent focus:outline-none"
+                          />
+                        </div>
+                        <OptionImageControl
+                          optionKey={opt.key}
+                          value={opt.imageUrl}
+                          onChange={(url) =>
                             setManualDraft((prev) => ({
                               ...prev,
                               options: prev.options.map((o) =>
-                                o.key === opt.key ? { ...o, text: e.target.value } : o,
+                                o.key === opt.key ? { ...o, imageUrl: url } : o,
                               ),
                             }))
                           }
-                          placeholder={`Đáp án ${opt.key}`}
-                          className="flex-1 text-xs sm:text-sm text-slate-900 bg-transparent focus:outline-none"
                         />
                       </div>
                     );
@@ -2042,8 +2084,16 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                           >
                             {opt.key}.
                           </span>
-                          <div className="flex-1 min-w-0">
-                            <MathText text={opt.text} />
+                          <div className="flex-1 min-w-0 space-y-1.5">
+                            {opt.text && <MathText text={opt.text} />}
+                            {opt.imageUrl && (
+                              <img
+                                src={opt.imageUrl}
+                                alt={`Đáp án ${opt.key}`}
+                                referrerPolicy="no-referrer"
+                                className="max-h-36 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
+                              />
+                            )}
                           </div>
                         </div>
                       );

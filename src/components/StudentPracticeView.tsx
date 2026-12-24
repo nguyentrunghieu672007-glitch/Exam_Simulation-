@@ -710,7 +710,7 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                       return (
                         <div
                           key={opt.key}
-                          className={`p-3 rounded-lg border flex items-center gap-2.5 ${
+                          className={`p-3 rounded-lg border flex items-start gap-2.5 ${
                             isCorrectOpt
                               ? 'border-emerald-500 bg-emerald-50/70 text-emerald-950 font-medium'
                               : isStudentPick && isWrong
@@ -720,8 +720,18 @@ export const StudentPracticeView: React.FC<StudentPracticeViewProps> = ({
                                   : 'border-slate-200 bg-slate-50/50 text-slate-700'
                           }`}
                         >
-                          <span className="font-mono-code font-bold">{opt.key}.</span>
-                          <MathText text={opt.text} />
+                          <span className="font-mono-code font-bold shrink-0">{opt.key}.</span>
+                          <div className="flex-1 min-w-0 space-y-1.5">
+                            {opt.text && <MathText text={opt.text} />}
+                            {opt.imageUrl && (
+                              <img
+                                src={opt.imageUrl}
+                                alt={`Đáp án ${opt.key}`}
+                                referrerPolicy="no-referrer"
+                                className="max-h-36 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
+                              />
+                            )}
+                          </div>
                         </div>
                       );
                     })}

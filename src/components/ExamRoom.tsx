@@ -501,8 +501,20 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                   >
                     {opt.key}
                   </span>
-                  <span className="text-[15px] leading-snug flex-1 pt-0.5">
-                    <MathText text={opt.text} />
+                  <span className="text-[15px] leading-snug flex-1 min-w-0 pt-0.5 space-y-2">
+                    {opt.text && (
+                      <span className="block">
+                        <MathText text={opt.text} />
+                      </span>
+                    )}
+                    {opt.imageUrl && (
+                      <img
+                        src={opt.imageUrl}
+                        alt={`Đáp án ${opt.key}`}
+                        referrerPolicy="no-referrer"
+                        className="max-h-40 w-auto max-w-full rounded-md border border-slate-200 bg-white object-contain"
+                      />
+                    )}
                   </span>
                   {submittedResult && canShowScore && isCorrectKey && (
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-1" />

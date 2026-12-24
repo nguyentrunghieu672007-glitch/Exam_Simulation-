@@ -581,14 +581,28 @@ export const AdminExamDetailModal: React.FC<AdminExamDetailModalProps> = ({
                               return (
                                 <div
                                   key={opt.key}
-                                  className={`px-3.5 py-2.5 rounded-lg border text-xs sm:text-sm ${
+                                  className={`px-3.5 py-2.5 rounded-lg border text-xs sm:text-sm flex items-start gap-2 ${
                                     isCorrect
                                       ? 'border-emerald-400 bg-emerald-50 text-emerald-950 font-medium'
                                       : 'border-slate-200 bg-slate-50/50 text-slate-800'
                                   }`}
                                 >
-                                  <span className="font-mono-code font-bold mr-2">{opt.key}.</span>
-                                  <MathText text={opt.text || '—'} />
+                                  <span className="font-mono-code font-bold shrink-0">{opt.key}.</span>
+                                  <div className="flex-1 min-w-0 space-y-1.5">
+                                    {opt.text ? (
+                                      <MathText text={opt.text} />
+                                    ) : !opt.imageUrl ? (
+                                      <span>—</span>
+                                    ) : null}
+                                    {opt.imageUrl && (
+                                      <img
+                                        src={opt.imageUrl}
+                                        alt={`Đáp án ${opt.key}`}
+                                        referrerPolicy="no-referrer"
+                                        className="max-h-36 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
+                                      />
+                                    )}
+                                  </div>
                                 </div>
                               );
                             })}

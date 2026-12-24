@@ -55,6 +55,7 @@ import type {
 import {
   applyAnswerKeyToQuestions,
   buildExamSummaryCounts,
+  compressOptionImage,
   compressQuestionImage,
   EXAM_FORMAT_OPTIONS,
   formatExamStructureSummary,
@@ -76,7 +77,7 @@ import {
 } from './ExamAnswerKeyModal';
 import { ExamPdfPrintModal } from './ExamPdfPrintModal';
 import { MathText } from './MathText';
-import { extractPastedImageFile, PasteImageField } from './PasteImageField';
+import { extractPastedImageFile, OptionImageControl, PasteImageField } from './PasteImageField';
 
 interface AdminExamStudioProps {
   user: User | null;
@@ -469,6 +470,31 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     }
   };
 
+  const handleAttachOptionImage = async (
+    qId: string,
+    optKey: 'A' | 'B' | 'C' | 'D',
+    file: File,
+  ) => {
+    if (!file.type.startsWith('image/')) {
+      setErrorMsg(`Vui lòng chọn tệp hình ảnh hợp lệ cho đáp án ${optKey}.`);
+      return;
+    }
+    setErrorMsg(null);
+    try {
+      const compressed = await compressOptionImage(file);
+      updateQuestion(qId, (cur) => ({
+        ...cur,
+        options: cur.options.map((o) =>
+          o.key === optKey ? { ...o, imageUrl: compressed } : o,
+        ),
+      }));
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : `Không thể chèn ảnh cho đáp án ${optKey}.`,
+      );
+    }
+  };
+
   const fisherYatesShuffle = <T,>(items: T[]): T[] => {
     const arr = [...items];
     for (let i = arr.length - 1; i > 0; i -= 1) {
@@ -488,6 +514,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
       const keys = ['A', 'B', 'C', 'D'] as const;
       const tagged = q.options.map((o) => ({
         text: o.text,
+        imageUrl: o.imageUrl,
         wasCorrect: q.correctOption === o.key,
       }));
       const shuffled = fisherYatesShuffle(tagged);
@@ -495,7 +522,9 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
       const newOptions = shuffled.map((item, idx) => {
         const key = keys[idx];
         if (item.wasCorrect) newCorrect = key;
-        return { key, text: item.text };
+        return item.imageUrl
+          ? { key, text: item.text, imageUrl: item.imageUrl }
+          : { key, text: item.text };
       });
       next = {
         ...next,
@@ -890,7 +919,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     const issues: string[] = [];
     if (!q.stem.trim() && !q.imageUrl) issues.push('Thiếu đề bài hoặc ảnh câu hỏi');
     if (q.type === 'mcq') {
-      if (!q.imageUrl && q.options.some((o) => !o.text.trim())) {
+      if (!q.imageUrl && q.options.some((o) => !o.text.trim() && !o.imageUrl)) {
         issues.push('Thiếu nội dung đáp án A/B/C/D');
       }
       if (!q.correctOption) issues.push('Chưa chọn đáp án đúng');
@@ -929,7 +958,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     const kept = questions.filter((q) => {
       const broken =
         (!q.stem.trim() && !q.imageUrl) ||
-        (q.type === 'mcq' && !q.imageUrl && q.options.every((o) => !o.text.trim()));
+        (q.type === 'mcq' && !q.imageUrl && q.options.every((o) => !o.text.trim() && !o.imageUrl));
       if (broken) {
         removed.push(`Tự lọc bỏ câu ${q.order}: thiếu nội dung hợp lệ`);
         return false;
@@ -2623,64 +2652,96 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
 
                   {/* Type-specific strict form editor */}
                   {q.type === 'mcq' && (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      {q.options.map((opt) => {
-                        const isCorrect = q.correctOption === opt.key;
-                        return (
-                          <div
-                            key={opt.key}
-                            className={`flex items-center gap-2.5 p-2.5 rounded-lg border ${
-                              isCorrect
-                                ? 'border-emerald-500 bg-emerald-50/40'
-                                : 'border-slate-200 bg-white'
-                            }`}
-                          >
-                            <button
-                              type="button"
-                              onClick={() =>
-                                updateQuestion(q.id, (cur) => ({
-                                  ...cur,
-                                  correctOption: opt.key,
-                                }))
-                              }
-                              className={`w-7 h-7 rounded-full text-xs font-bold flex items-center justify-center shrink-0 transition-colors ${
+                    <div className="space-y-2">
+                      <p className="text-[11px] text-slate-500">
+                        Mẹo: Bấm vào từng ô đáp án A/B/C/D rồi nhấn <span className="font-semibold text-slate-700">Ctrl+V</span> (hoặc bấm nút <span className="font-semibold text-slate-700">Dán ảnh</span>) để chèn hình minh họa riêng cho từng đáp án.
+                      </p>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {q.options.map((opt) => {
+                          const isCorrect = q.correctOption === opt.key;
+                          return (
+                            <div
+                              key={opt.key}
+                              onPaste={(e) => {
+                                const file = extractPastedImageFile(e);
+                                if (!file) return;
+                                e.preventDefault();
+                                e.stopPropagation();
+                                void handleAttachOptionImage(q.id, opt.key, file);
+                              }}
+                              className={`p-2.5 rounded-lg border space-y-2 transition-colors focus-within:ring-2 focus-within:ring-blue-500/40 ${
                                 isCorrect
-                                  ? 'bg-emerald-600 text-white'
-                                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                                  ? 'border-emerald-500 bg-emerald-50/40'
+                                  : 'border-slate-200 bg-white'
                               }`}
-                              title="Đánh dấu là đáp án đúng"
                             >
-                              {opt.key}
-                            </button>
-                            {showMathPreview ? (
-                              <div className="flex-1 text-sm text-slate-900 py-0.5 min-h-[24px]">
-                                {opt.text ? (
-                                  <MathText text={opt.text} />
+                              <div className="flex items-center gap-2.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateQuestion(q.id, (cur) => ({
+                                      ...cur,
+                                      correctOption: opt.key,
+                                    }))
+                                  }
+                                  className={`w-7 h-7 rounded-full text-xs font-bold flex items-center justify-center shrink-0 transition-colors ${
+                                    isCorrect
+                                      ? 'bg-emerald-600 text-white'
+                                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                                  }`}
+                                  title="Đánh dấu là đáp án đúng"
+                                >
+                                  {opt.key}
+                                </button>
+                                {showMathPreview ? (
+                                  <div className="flex-1 text-sm text-slate-900 py-0.5 min-h-[24px] min-w-0">
+                                    {opt.text ? (
+                                      <MathText text={opt.text} />
+                                    ) : opt.imageUrl ? (
+                                      <span className="text-xs text-slate-500 italic">
+                                        Đáp án bằng hình ảnh
+                                      </span>
+                                    ) : (
+                                      <span className="text-slate-400 italic">
+                                        Trống (bấm &quot;Sửa mã LaTeX&quot; để nhập)
+                                      </span>
+                                    )}
+                                  </div>
                                 ) : (
-                                  <span className="text-slate-400 italic">
-                                    Trống (bấm &quot;Sửa mã LaTeX&quot; để nhập)
-                                  </span>
+                                  <input
+                                    type="text"
+                                    value={opt.text}
+                                    onChange={(e) =>
+                                      updateQuestion(q.id, (cur) => ({
+                                        ...cur,
+                                        options: cur.options.map((o) =>
+                                          o.key === opt.key ? { ...o, text: e.target.value } : o,
+                                        ),
+                                      }))
+                                    }
+                                    placeholder={`Nội dung đáp án ${opt.key} (Ctrl+V để dán ảnh)`}
+                                    className="flex-1 min-w-0 text-sm text-slate-900 bg-transparent focus:outline-none"
+                                  />
                                 )}
                               </div>
-                            ) : (
-                              <input
-                                type="text"
-                                value={opt.text}
-                                onChange={(e) =>
+                              <OptionImageControl
+                                optionKey={opt.key}
+                                value={opt.imageUrl}
+                                readOnly={showMathPreview}
+                                onError={(msg) => setErrorMsg(msg)}
+                                onChange={(url) =>
                                   updateQuestion(q.id, (cur) => ({
                                     ...cur,
                                     options: cur.options.map((o) =>
-                                      o.key === opt.key ? { ...o, text: e.target.value } : o,
+                                      o.key === opt.key ? { ...o, imageUrl: url } : o,
                                     ),
                                   }))
                                 }
-                                placeholder={`Nội dung đáp án ${opt.key}`}
-                                className="flex-1 text-sm text-slate-900 bg-transparent focus:outline-none"
                               />
-                            )}
-                          </div>
-                        );
-                      })}
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
 

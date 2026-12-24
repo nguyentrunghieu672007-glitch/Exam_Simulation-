@@ -2542,8 +2542,20 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                                           <span className="font-mono-code font-bold shrink-0">
                                             {opt.key}.
                                           </span>
-                                          <span className="flex-1 min-w-0">
-                                            <MathText text={opt.text} />
+                                          <span className="flex-1 min-w-0 space-y-1.5">
+                                            {opt.text && (
+                                              <span className="block">
+                                                <MathText text={opt.text} />
+                                              </span>
+                                            )}
+                                            {opt.imageUrl && (
+                                              <img
+                                                src={opt.imageUrl}
+                                                alt={`Đáp án ${opt.key}`}
+                                                referrerPolicy="no-referrer"
+                                                className="max-h-32 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
+                                              />
+                                            )}
                                           </span>
                                           {picked && (
                                             <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-slate-900 text-white shrink-0">
@@ -2732,8 +2744,20 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                                   }`}
                                 >
                                   <span className="font-mono-code font-bold shrink-0">{opt.key}.</span>
-                                  <span className="flex-1 min-w-0">
-                                    <MathText text={opt.text} />
+                                  <span className="flex-1 min-w-0 space-y-1.5">
+                                    {opt.text && (
+                                      <span className="block">
+                                        <MathText text={opt.text} />
+                                      </span>
+                                    )}
+                                    {opt.imageUrl && (
+                                      <img
+                                        src={opt.imageUrl}
+                                        alt={`Đáp án ${opt.key}`}
+                                        referrerPolicy="no-referrer"
+                                        className="max-h-32 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
+                                      />
+                                    )}
                                   </span>
                                 </div>
                               ))}
@@ -2986,8 +3010,20 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                                       <span className="font-mono-code font-bold shrink-0">
                                         {opt.key}.
                                       </span>
-                                      <span className="flex-1 min-w-0">
-                                        <MathText text={opt.text} />
+                                      <span className="flex-1 min-w-0 space-y-1.5">
+                                        {opt.text && (
+                                          <span className="block">
+                                            <MathText text={opt.text} />
+                                          </span>
+                                        )}
+                                        {opt.imageUrl && (
+                                          <img
+                                            src={opt.imageUrl}
+                                            alt={`Đáp án ${opt.key}`}
+                                            referrerPolicy="no-referrer"
+                                            className="max-h-32 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
+                                          />
+                                        )}
                                       </span>
                                       {isAnswer && (
                                         <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-emerald-700 text-white shrink-0">

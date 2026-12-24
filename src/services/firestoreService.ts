@@ -41,6 +41,19 @@ import type {
   WrongQuestionRecord,
 } from '../types/exam';
 
+function sanitizeMcqOptions(options?: ExamQuestion['options']) {
+  return (options || []).slice(0, 4).map((o) => {
+    const clean: { key: 'A' | 'B' | 'C' | 'D'; text: string; imageUrl?: string } = {
+      key: o.key,
+      text: (o.text || '').slice(0, 1500),
+    };
+    if (typeof o.imageUrl === 'string' && o.imageUrl.trim() && o.imageUrl.length <= 160000) {
+      clean.imageUrl = o.imageUrl;
+    }
+    return clean;
+  });
+}
+
 export function formatStudentAnswerSummary(
   q: Pick<ExamQuestion, 'type' | 'statements'>,
   ans?: StudentQuestionAnswer,
@@ -342,10 +355,7 @@ export async function saveExamWithQuestions(params: {
           part: q.part,
           type: q.type,
           stem: (q.stem || '').slice(0, 6000),
-          options: (q.options || []).slice(0, 4).map((o) => ({
-            key: o.key,
-            text: (o.text || '').slice(0, 1500),
-          })),
+          options: sanitizeMcqOptions(q.options),
           statements: (q.statements || []).slice(0, 4).map((s) => ({
             id: s.id,
             text: (s.text || '').slice(0, 1500),
@@ -507,10 +517,7 @@ export async function recordExamAttemptAndMistakes(params: {
         for (const q of chunk) {
           const itemId = sanitizeId(`${exam.id}_q${q.order}`);
           const itemRef = doc(db, 'users', uid, 'wrongQuestions', itemId);
-          const safeOptions = (q.options || []).slice(0, 4).map((o) => ({
-            key: o.key,
-            text: (o.text || '').slice(0, 1500),
-          }));
+          const safeOptions = sanitizeMcqOptions(q.options);
           const safeStatements = (q.statements || []).slice(0, 4).map((s) => ({
             id: s.id,
             text: (s.text || '').slice(0, 1500),
@@ -1248,10 +1255,7 @@ export async function assignExamToClass(params: {
           part: q.part,
           type: q.type,
           stem: (q.stem || '').slice(0, 6000),
-          options: (q.options || []).slice(0, 4).map((o) => ({
-            key: o.key,
-            text: (o.text || '').slice(0, 1500),
-          })),
+          options: sanitizeMcqOptions(q.options),
           statements: (q.statements || []).slice(0, 4).map((s) => ({
             id: s.id,
             text: (s.text || '').slice(0, 1500),
@@ -1584,10 +1588,7 @@ export async function syncAndRegradeExamAssignmentsAndSubmissions(params: {
             part: q.part,
             type: q.type,
             stem: (q.stem || '').slice(0, 6000),
-            options: (q.options || []).slice(0, 4).map((o) => ({
-              key: o.key,
-              text: (o.text || '').slice(0, 1500),
-            })),
+            options: sanitizeMcqOptions(q.options),
             statements: (q.statements || []).slice(0, 4).map((s) => ({
               id: s.id,
               text: (s.text || '').slice(0, 1500),
@@ -1764,10 +1765,7 @@ export async function saveBankQuestions(
         );
         const ref = doc(db, path, qId);
 
-        const options = (item.options || []).slice(0, 4).map((o) => ({
-          key: o.key,
-          text: (o.text || '').slice(0, 1500),
-        }));
+        const options = sanitizeMcqOptions(item.options);
         const statements = (item.statements || []).slice(0, 4).map((s) => ({
           id: s.id,
           text: (s.text || '').slice(0, 1500),
@@ -1877,10 +1875,7 @@ export async function updateBankQuestion(
         patch.imageUrl && patch.imageUrl.length <= 350000 ? patch.imageUrl : '';
     }
     if (patch.options !== undefined) {
-      updatePayload.options = patch.options.slice(0, 4).map((o) => ({
-        key: o.key,
-        text: (o.text || '').slice(0, 1500),
-      }));
+      updatePayload.options = sanitizeMcqOptions(patch.options);
     }
     if (patch.correctOption !== undefined) {
       updatePayload.correctOption = (patch.correctOption || '').slice(0, 4);
@@ -2818,10 +2813,7 @@ export async function saveAdminStudentMistakesForSubmission(params: {
     const targetDocId = prev?.id || sanitizeId(`${safeExamId}_q${q.order}`);
     const ref = doc(db, 'users', studentUid, 'wrongQuestions', targetDocId);
 
-    const safeOptions = (q.options || []).slice(0, 4).map((o) => ({
-      key: o.key,
-      text: (o.text || '').slice(0, 1500),
-    }));
+    const safeOptions = sanitizeMcqOptions(q.options);
     const safeStatements = (q.statements || []).slice(0, 4).map((s) => ({
       id: s.id,
       text: (s.text || '').slice(0, 1500),
@@ -3019,10 +3011,7 @@ export async function backfillHistoricalStudentMistakes(
       const itemRef = doc(db, 'users', rec.studentUid, 'wrongQuestions', itemId);
       try {
         const existingSnap = await getDoc(itemRef);
-        const safeOptions = (wd.options || []).slice(0, 4).map((o) => ({
-          key: o.key,
-          text: (o.text || '').slice(0, 1500),
-        }));
+        const safeOptions = sanitizeMcqOptions(wd.options);
         const safeStatements = (wd.statements || []).slice(0, 4).map((s) => ({
           id: s.id,
           text: (s.text || '').slice(0, 1500),

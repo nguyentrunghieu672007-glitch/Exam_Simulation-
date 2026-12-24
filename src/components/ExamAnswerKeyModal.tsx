@@ -321,14 +321,28 @@ export const ExamAnswerKeyModal: React.FC<ExamAnswerKeyModalProps> = ({
                       return (
                         <div
                           key={opt.key}
-                          className={`px-2.5 py-1.5 rounded border ${
+                          className={`px-2.5 py-1.5 rounded border flex items-start gap-1.5 ${
                             isCorrect
                               ? 'border-emerald-300 bg-emerald-50 text-emerald-900 font-medium'
                               : 'border-slate-200 bg-white text-slate-700'
                           }`}
                         >
-                          <span className="font-mono-code font-bold mr-1.5">{opt.key}.</span>
-                          <MathText text={opt.text || '—'} />
+                          <span className="font-mono-code font-bold shrink-0">{opt.key}.</span>
+                          <div className="flex-1 min-w-0 space-y-1">
+                            {opt.text ? (
+                              <MathText text={opt.text} />
+                            ) : !opt.imageUrl ? (
+                              <span>—</span>
+                            ) : null}
+                            {opt.imageUrl && (
+                              <img
+                                src={opt.imageUrl}
+                                alt={`Đáp án ${opt.key}`}
+                                referrerPolicy="no-referrer"
+                                className="max-h-28 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
+                              />
+                            )}
+                          </div>
                         </div>
                       );
                     })}

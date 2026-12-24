@@ -1168,6 +1168,45 @@ export async function compressQuestionImage(file: File): Promise<string> {
   return canvas.toDataURL('image/jpeg', 0.5);
 }
 
+/**
+ * Compresses an MCQ option image (A/B/C/D) tightly so up to 4 option images
+ * plus stem/explanation images stay safely under Firestore's 1 MB document limit.
+ */
+export async function compressOptionImage(file: File): Promise<string> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Không thể đọc hình ảnh'));
+    reader.readAsDataURL(file);
+  });
+  const img = await loadImage(dataUrl);
+  let maxDim = 520;
+  for (const quality of [0.82, 0.68, 0.54]) {
+    const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.width * scale));
+    canvas.height = Math.max(1, Math.round(img.height * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return dataUrl;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const out = canvas.toDataURL('image/jpeg', quality);
+    if (out.length <= 95000) return out;
+    maxDim = Math.round(maxDim * 0.8);
+  }
+  const fallbackScale = Math.min(1, 360 / Math.max(img.width, img.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(img.width * fallbackScale));
+  canvas.height = Math.max(1, Math.round(img.height * fallbackScale));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return dataUrl;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', 0.48);
+}
+
 export function buildExamSummaryCounts(questions: ExamQuestion[]) {
   const part1Count = questions.filter((q) => q.part === 'I').length;
   const part2Count = questions.filter((q) => q.part === 'II').length;

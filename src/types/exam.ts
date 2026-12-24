@@ -7,6 +7,7 @@ export type ExamStatus = 'draft' | 'published';
 export interface McqOption {
   key: 'A' | 'B' | 'C' | 'D';
   text: string;
+  imageUrl?: string;
 }
 
 export interface TrueFalseStatement {

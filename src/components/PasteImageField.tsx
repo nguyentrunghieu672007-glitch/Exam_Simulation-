@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ClipboardPaste, ImagePlus, Loader2, Trash2 } from 'lucide-react';
-import { compressQuestionImage } from '../utils/examParser';
+import { compressOptionImage, compressQuestionImage } from '../utils/examParser';
 
 interface PasteImageFieldProps {
   label: string;
@@ -176,6 +176,134 @@ export const PasteImageField: React.FC<PasteImageFieldProps> = ({
       ) : (
         <p className="text-[11px] text-slate-500 leading-relaxed">{placeholderHint}</p>
       )}
+
+      {localHint && <p className="text-[11px] text-amber-800 font-medium">{localHint}</p>}
+    </div>
+  );
+};
+
+interface OptionImageControlProps {
+  optionKey: 'A' | 'B' | 'C' | 'D';
+  value?: string;
+  onChange: (nextUrl: string) => void;
+  onError?: (msg: string) => void;
+  readOnly?: boolean;
+}
+
+export const OptionImageControl: React.FC<OptionImageControlProps> = ({
+  optionKey,
+  value,
+  onChange,
+  onError,
+  readOnly = false,
+}) => {
+  const [processing, setProcessing] = useState(false);
+  const [localHint, setLocalHint] = useState<string | null>(null);
+
+  const processOptionFile = async (file: File) => {
+    if (!file.type.startsWith('image/')) {
+      const msg = `Vui lòng chọn hoặc dán tệp hình ảnh hợp lệ cho đáp án ${optionKey}.`;
+      setLocalHint(msg);
+      onError?.(msg);
+      return;
+    }
+    setProcessing(true);
+    setLocalHint(null);
+    try {
+      const compressed = await compressOptionImage(file);
+      onChange(compressed);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : `Không thể xử lý ảnh đáp án ${optionKey}.`;
+      setLocalHint(msg);
+      onError?.(msg);
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const handleClipboardClick = async () => {
+    setLocalHint(null);
+    if (!navigator.clipboard || typeof navigator.clipboard.read !== 'function') {
+      setLocalHint(`Hãy bấm vào ô đáp án ${optionKey} rồi nhấn Ctrl+V để dán ảnh.`);
+      return;
+    }
+    try {
+      const clipboardItems = await navigator.clipboard.read();
+      for (const item of clipboardItems) {
+        const imageType = item.types.find((t) => t.startsWith('image/'));
+        if (imageType) {
+          const blob = await item.getType(imageType);
+          const ext = imageType.split('/')[1] || 'png';
+          const file = new File([blob], `opt_${optionKey}.${ext}`, { type: imageType });
+          await processOptionFile(file);
+          return;
+        }
+      }
+      setLocalHint('Clipboard chưa có ảnh. Hãy copy ảnh rồi nhấn Ctrl+V vào ô đáp án.');
+    } catch {
+      setLocalHint(`Hãy bấm vào ô đáp án ${optionKey} rồi nhấn Ctrl+V để dán ảnh trực tiếp.`);
+    }
+  };
+
+  return (
+    <div className="space-y-1.5 pl-9">
+      {!readOnly && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            disabled={processing}
+            onClick={() => void handleClipboardClick()}
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-blue-200 bg-blue-50 text-[11px] font-medium text-blue-800 hover:bg-blue-100 disabled:opacity-50 transition-colors whitespace-nowrap"
+            title={`Dán ảnh từ Clipboard vào đáp án ${optionKey}`}
+          >
+            <ClipboardPaste className="w-3 h-3" />
+            <span>Dán ảnh</span>
+          </button>
+
+          <label className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-200 bg-white text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer transition-colors whitespace-nowrap">
+            <ImagePlus className="w-3 h-3 text-blue-700" />
+            <span>{value ? 'Đổi ảnh' : 'Chọn ảnh'}</span>
+            <input
+              type="file"
+              accept="image/*"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void processOptionFile(f);
+                e.target.value = '';
+              }}
+              className="hidden"
+            />
+          </label>
+
+          {value && (
+            <button
+              type="button"
+              onClick={() => onChange('')}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-red-200 bg-white text-[11px] font-medium text-red-600 hover:bg-red-50 transition-colors whitespace-nowrap"
+              title={`Xóa ảnh đáp án ${optionKey}`}
+            >
+              <Trash2 className="w-3 h-3" />
+              <span>Xóa ảnh</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {processing ? (
+        <div className="flex items-center gap-1.5 text-[11px] text-blue-700 py-1">
+          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          <span>Đang nén ảnh đáp án {optionKey}...</span>
+        </div>
+      ) : value ? (
+        <div className="bg-white border border-slate-200 rounded-md p-1.5 inline-block max-w-full">
+          <img
+            src={value}
+            alt={`Ảnh đáp án ${optionKey}`}
+            referrerPolicy="no-referrer"
+            className="max-h-32 w-auto max-w-full object-contain rounded"
+          />
+        </div>
+      ) : null}
 
       {localHint && <p className="text-[11px] text-amber-800 font-medium">{localHint}</p>}
     </div>
