@@ -81,28 +81,11 @@ export const EXAM_FORMAT_OPTIONS: Array<{
   description: string;
 }> = [
   {
-    id: 'thpt_2025',
-    label: 'Form THPT 2025 (3 phần)',
-    shortLabel: 'Form THPT 2025',
-    description: 'Phần I Trắc nghiệm ABCD · Phần II Đúng/Sai · Phần III Trả lời ngắn.',
-  },
-  {
-    id: 'full_mcq',
-    label: 'Full Trắc nghiệm (ABCD)',
-    shortLabel: 'Full Trắc nghiệm',
-    description: '100% câu hỏi trắc nghiệm 4 lựa chọn A/B/C/D, tự chia hoặc chỉnh thang điểm.',
-  },
-  {
-    id: 'full_essay',
-    label: 'Full Tự luận',
-    shortLabel: 'Full Tự luận',
-    description: '100% câu tự luận theo thang điểm từng câu kèm hướng dẫn chấm LaTeX.',
-  },
-  {
     id: 'mixed',
-    label: 'Hỗn hợp (TN + Tự luận)',
-    shortLabel: 'Hỗn hợp TN & TL',
-    description: 'Kết hợp linh hoạt câu trắc nghiệm (ABCD / Đúng-Sai / TLN) và câu tự luận.',
+    label: 'Form Tổng hợp (Trắc nghiệm, Đúng/Sai, Trả lời ngắn, Tự luận)',
+    shortLabel: 'Form Tổng hợp',
+    description:
+      'Hỗ trợ đầy đủ 4 dạng câu hỏi trong cùng một đề: Trắc nghiệm ABCD · Đúng/Sai · Trả lời ngắn · Tự luận.',
   },
 ];
 
@@ -120,67 +103,29 @@ export function resolveExamFormat(
   }
 
   if (questions && questions.length > 0) {
-    const hasMcq = questions.some((q) => q.part === 'I' || q.type === 'mcq');
-    const hasTf = questions.some((q) => q.part === 'II' || q.type === 'true_false');
-    const hasShort = questions.some((q) => q.part === 'III' || q.type === 'short_answer');
-    const hasEssay = questions.some((q) => q.part === 'TL' || q.type === 'essay');
-
-    if (hasEssay && !hasMcq && !hasTf && !hasShort) return 'full_essay';
-    if (hasEssay) return 'mixed';
-    if (hasMcq && !hasTf && !hasShort) return 'full_mcq';
-    return 'thpt_2025';
+    return 'mixed';
   }
 
-  if (exam) {
-    const p1 = exam.part1Count || 0;
-    const p2 = exam.part2Count || 0;
-    const p3 = exam.part3Count || 0;
-    const tl = exam.essayCount || 0;
-    if (tl > 0 && p1 === 0 && p2 === 0 && p3 === 0) return 'full_essay';
-    if (tl > 0) return 'mixed';
-    if (p1 > 0 && p2 === 0 && p3 === 0) return 'full_mcq';
-  }
-
-  return 'thpt_2025';
+  return 'mixed';
 }
 
-export function getExamFormatLabel(format: ExamFormat): string {
-  switch (format) {
-    case 'full_mcq':
-      return 'Full Trắc nghiệm';
-    case 'full_essay':
-      return 'Full Tự luận';
-    case 'mixed':
-      return 'Hỗn hợp TN & TL';
-    case 'thpt_2025':
-    default:
-      return 'Form THPT 2025';
-  }
+export function getExamFormatLabel(_format: ExamFormat): string {
+  return 'Form Tổng hợp';
 }
 
 export function formatExamStructureSummary(exam: Partial<Exam>): string {
-  const format = resolveExamFormat(exam, exam.questions);
   const p1 = exam.part1Count || 0;
-    const p2 = exam.part2Count || 0;
+  const p2 = exam.part2Count || 0;
   const p3 = exam.part3Count || 0;
   const tl = exam.essayCount || 0;
   const total = exam.totalQuestions ?? p1 + p2 + p3 + tl;
 
-  if (format === 'full_mcq') {
-    return `${total} câu TN ABCD`;
-  }
-  if (format === 'full_essay') {
-    return `${total} câu Tự luận`;
-  }
-  if (format === 'mixed') {
-    const parts: string[] = [];
-    if (p1 > 0) parts.push(`I:${p1}`);
-    if (p2 > 0) parts.push(`II:${p2}`);
-    if (p3 > 0) parts.push(`III:${p3}`);
-    if (tl > 0) parts.push(`TL:${tl}`);
-    return `${total} câu (${parts.join(' · ') || 'Hỗn hợp'})`;
-  }
-  return `${total} câu (I:${p1} · II:${p2} · III:${p3})`;
+  const parts: string[] = [];
+  if (p1 > 0) parts.push(`I:${p1}`);
+  if (p2 > 0) parts.push(`II:${p2}`);
+  if (p3 > 0) parts.push(`III:${p3}`);
+  if (tl > 0) parts.push(`TL:${tl}`);
+  return parts.length > 0 ? `${total} câu (${parts.join(' · ')})` : `${total} câu`;
 }
 
 export function getThpt2025MaxPoints(type: ExamQuestion['type']): number {

@@ -649,7 +649,7 @@ function MainApp() {
                     Luyện đề thi hiệu quả thông minh
                   </h1>
                   <p className="text-sm sm:text-base text-slate-600 leading-relaxed max-w-2xl">
-                    Làm bài trực tuyến với đồng hồ đếm ngược, bảng điều hướng câu hỏi, hỗ trợ hình vẽ phóng to và đầy đủ các dạng đề: THPT 2025, Full Trắc nghiệm, Full Tự luận hoặc Hỗn hợp.
+                    Làm bài trực tuyến với đồng hồ đếm ngược, bảng điều hướng câu hỏi, hỗ trợ hình vẽ phóng to theo Form Tổng hợp: Trắc nghiệm, Đúng/Sai, Trả lời ngắn và Tự luận.
                   </p>
                 </div>
 

@@ -112,8 +112,8 @@ const LATEX_QUICK_SNIPPETS: Array<{ label: string; snippet: string }> = [
   { label: 'ℝ', snippet: '\\mathbb{R}' },
 ];
 
-const SAMPLE_LATEX_BY_FORMAT: Record<ExamFormat, string> = {
-  thpt_2025: `% Mẫu đề chuẩn THPT 2025 (kèm sẵn đáp án \\True, \\shortans và lời giải \\loigiai{...})
+const SAMPLE_COMBINED_LATEX = `% Mẫu đề Form Tổng hợp (Trắc nghiệm ABCD · Đúng/Sai · Trả lời ngắn · Tự luận)
+PHẦN I
 \\begin{ex}
 Cho hàm số $y = \\dfrac{2x-1}{x+1}$. Tiệm cận đứng của đồ thị hàm số là đường thẳng có phương trình:
 \\choice
@@ -124,6 +124,7 @@ Cho hàm số $y = \\dfrac{2x-1}{x+1}$. Tiệm cận đứng của đồ thị h
 \\loigiai{Mẫu thức $x + 1 = 0 \\Leftrightarrow x = -1$. Khi $x \\to -1^+$ thì $y \\to -\\infty$ nên tiệm cận đứng là $x = -1$.}
 \\end{ex}
 
+PHẦN II
 \\begin{ex}
 Cho hình chóp $S.ABCD$ có đáy $ABCD$ là hình vuông cạnh $a$, $SA \\perp (ABCD)$ và $SA = a\\sqrt{3}$. Xét tính đúng sai của các mệnh đề sau:
 \\choiceTF
@@ -137,54 +138,11 @@ c) Sai vì $\\tan \\widehat{SCA} = \\dfrac{SA}{AC} = \\dfrac{\\sqrt{3}}{\\sqrt{2
 d) Sai vì $d(A,(SBC)) = \\dfrac{a\\sqrt{3}}{2}$.}
 \\end{ex}
 
+PHẦN III
 \\begin{ex}
 Tính tích phân $I = \\int_0^2 (3x^2 + 2x)\\,dx$.
 \\shortans{12}
 \\loigiai{$I = \\left.(x^3 + x^2)\\right|_0^2 = (8 + 4) - 0 = 12$.}
-\\end{ex}`,
-  full_mcq: `% Mẫu đề Full Trắc nghiệm (kèm sẵn đáp án \\True và lời giải \\loigiai{...})
-\\begin{ex}
-Đạo hàm của hàm số $y = e^{2x}$ là:
-\\choice
-{\\True $2e^{2x}$}
-{$e^{2x}$}
-{$\\dfrac{1}{2}e^{2x}$}
-{$2xe^{2x-1}$}
-\\loigiai{Áp dụng công thức $(e^u)' = u'e^u$, ta có $y' = (2x)'e^{2x} = 2e^{2x}$.}
-\\end{ex}
-
-\\begin{ex}
-Tập nghiệm của bất phương trình $\\log_2(x - 1) < 3$ là:
-\\choice
-{\\True $(1; 9)$}
-{$(-\\infty; 9)$}
-{$(1; 7)$}
-{$(9; +\\infty)$}
-\\loigiai{Điều kiện: $x > 1$. Bất phương trình tương đương $x - 1 < 2^3 = 8 \\Leftrightarrow x < 9$. Vậy $S = (1; 9)$.}
-\\end{ex}`,
-  full_essay: `% Mẫu đề Full Tự luận (dùng \\begin{bt}...\\end{bt} hoặc Bài 1:, Bài 2:... kèm \\loigiai{...})
-\\begin{bt}
-Tìm giá trị lớn nhất và giá trị nhỏ nhất của hàm số $f(x) = x^3 - 3x^2 + 2$ trên đoạn $[-1; 3]$.
-\\loigiai{Ta có $f'(x) = 3x^2 - 6x = 0 \\Leftrightarrow x = 0$ hoặc $x = 2$ (đều thuộc $[-1; 3]$).
-Tính các giá trị: $f(-1) = -2$, $f(0) = 2$, $f(2) = -2$, $f(3) = 2$.
-Vậy $\\max_{[-1;3]} f(x) = 2$ và $\\min_{[-1;3]} f(x) = -2$.}
-\\end{bt}
-
-\\begin{bt}
-Tính tích phân $I = \\int_0^1 x e^x\\,dx$.
-\\loigiai{Đặt $u = x, dv = e^x dx \\Rightarrow du = dx, v = e^x$.
-Khi đó $I = \\left.x e^x\\right|_0^1 - \\int_0^1 e^x\\,dx = e - (e - 1) = 1$.}
-\\end{bt}`,
-  mixed: `% Mẫu đề Hỗn hợp (Trắc nghiệm + Tự luận, kèm sẵn đáp án & lời giải)
-PHẦN I
-\\begin{ex}
-Cho cấp số cộng $(u_n)$ với $u_1 = 2$ và công sai $d = 3$. Giá trị của $u_4$ bằng:
-\\choice
-{\\True $11$}
-{$8$}
-{$14$}
-{$5$}
-\\loigiai{$u_4 = u_1 + 3d = 2 + 3\\cdot 3 = 11$.}
 \\end{ex}
 
 PHẦN TỰ LUẬN
@@ -192,8 +150,7 @@ PHẦN TỰ LUẬN
 Giải phương trình $\\log_2(x^2 - 3x + 2) = 1$.
 \\loigiai{Điều kiện: $x^2 - 3x + 2 > 0 \\Leftrightarrow x < 1$ hoặc $x > 2$.
 Phương trình tương đương $x^2 - 3x + 2 = 2 \\Leftrightarrow x(x - 3) = 0 \\Leftrightarrow x = 0$ hoặc $x = 3$ (thỏa mãn).}
-\\end{bt}`,
-};
+\\end{bt}`;
 
 const SAMPLE_BULK_SOLUTIONS_TEXT = `Câu 1: Ta có mẫu thức $x + 1 = 0 \\Leftrightarrow x = -1$. Khi $x \\to -1^+$ thì $y \\to -\\infty$ nên tiệm cận đứng là $x = -1$.
 Câu 2:
@@ -236,7 +193,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
   const [examTitle, setExamTitle] = useState('Đề thi thử THPT Quốc Gia 2026 — Đề mới');
   const [subject, setSubject] = useState('Toán');
   const [grade, setGrade] = useState<ExamGrade>('THPTQG');
-  const [examFormat, setExamFormat] = useState<ExamFormat>('thpt_2025');
+  const [examFormat, setExamFormat] = useState<ExamFormat>('mixed');
   const [sourceCode, setSourceCode] = useState('Mã đề 101');
   const [description, setDescription] = useState('');
   const [durationMinutes, setDurationMinutes] = useState(90);
@@ -1022,53 +979,6 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     );
   };
 
-  const handleConvertAllToType = (targetType: 'mcq' | 'essay') => {
-    if (questions.length === 0) return;
-    setQuestions((prev) =>
-      prev.map((q) => {
-        if (targetType === 'essay') {
-          return {
-            ...q,
-            part: 'TL',
-            type: 'essay',
-            options: [],
-            correctOption: '',
-            statements: [],
-            shortAnswer: '',
-            points: q.points > 0 ? q.points : 1.0,
-          };
-        }
-        return {
-          ...q,
-          part: 'I',
-          type: 'mcq',
-          options:
-            q.options.length === 4
-              ? q.options
-              : [
-                  { key: 'A', text: '' },
-                  { key: 'B', text: '' },
-                  { key: 'C', text: '' },
-                  { key: 'D', text: '' },
-                ],
-          correctOption: q.correctOption || 'A',
-          statements: [],
-          shortAnswer: '',
-          points: q.points > 0 ? q.points : 0.25,
-        };
-      }),
-    );
-    setFilterType('all');
-    if (targetType === 'essay') {
-      setExpandedExplanationIds(questions.map((q) => q.id));
-    }
-    setParseStatusMsg(
-      targetType === 'essay'
-        ? `Đã chuyển toàn bộ ${questions.length} câu sang dạng Tự luận.`
-        : `Đã chuyển toàn bộ ${questions.length} câu sang Trắc nghiệm ABCD.`,
-    );
-  };
-
   const addBlankQuestion = (type: QuestionType) => {
     const part: ExamPart =
       type === 'essay'
@@ -1457,50 +1367,32 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
             </div>
           </div>
 
-          {/* Exam Structure / Format Selector */}
+          {/* Exam Structure / Format Info */}
           <div className="space-y-2 pt-1">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="text-xs font-semibold text-slate-700">
-                Chọn cấu trúc / Form đề thi
+                Cấu trúc / Form đề thi
               </label>
               <span className="text-xs text-slate-500">
                 Áp dụng khi tách câu từ LaTeX, chấm điểm và xuất PDF
               </span>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-              {EXAM_FORMAT_OPTIONS.map((opt) => {
-                const active = examFormat === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => {
-                      setExamFormat(opt.id);
-                      setFilterType('all');
-                    }}
-                    className={`text-left p-3 rounded-xl border transition-colors ${
-                      active
-                        ? 'border-blue-600 bg-blue-50/70'
-                        : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/60'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span
-                        className={`text-xs sm:text-sm font-display font-bold ${
-                          active ? 'text-blue-900' : 'text-slate-900'
-                        }`}
-                      >
-                        {opt.label}
-                      </span>
-                      {active && <CheckCircle2 className="w-4 h-4 text-blue-700 shrink-0" />}
-                    </div>
-                    <p className="text-[11px] text-slate-600 leading-snug mt-1">
-                      {opt.description}
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
+            {EXAM_FORMAT_OPTIONS.map((opt) => (
+              <div
+                key={opt.id}
+                className="p-3.5 rounded-xl border border-blue-600 bg-blue-50/70 flex items-start justify-between gap-3"
+              >
+                <div>
+                  <div className="text-xs sm:text-sm font-display font-bold text-blue-900">
+                    {opt.label}
+                  </div>
+                  <p className="text-[11px] sm:text-xs text-slate-600 leading-snug mt-1">
+                    {opt.description}
+                  </p>
+                </div>
+                <CheckCircle2 className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
+              </div>
+            ))}
           </div>
 
           <label className="inline-flex items-center gap-2.5 cursor-pointer select-none text-xs text-slate-700 pt-1">
@@ -1628,13 +1520,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
         <div className="pt-5 border-t border-slate-100 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="text-xs font-semibold text-slate-700">
-              {examFormat === 'full_essay'
-                ? 'Mã nguồn đề tự luận LaTeX (\\begin{bt}...\\end{bt}, Bài 1:..., kèm \\loigiai{...} / Lời giải:...)'
-                : examFormat === 'full_mcq'
-                  ? 'Mã nguồn đề Full Trắc nghiệm LaTeX (\\begin{ex}...\\choice...\\end{ex})'
-                  : examFormat === 'mixed'
-                    ? 'Mã nguồn đề Hỗn hợp LaTeX (PHẦN I trắc nghiệm · PHẦN TỰ LUẬN \\begin{bt}...\\end{bt})'
-                    : 'Mã nguồn đề thi LaTeX (\\begin{ex} ... \\choice / \\choiceTF / \\shortans ... \\loigiai{...} \\end{ex})'}
+              Mã nguồn đề thi Form Tổng hợp LaTeX (\\begin&#123;ex&#125; \\choice / \\choiceTF / \\shortans &amp; \\begin&#123;bt&#125; tự luận)
             </label>
             <span className="text-xs text-slate-500">
               Có thể ghi sẵn đáp án (<span className="font-mono-code">\True</span>, <span className="font-mono-code">\shortans&#123;...&#125;</span>, <span className="font-mono-code">Đáp án:...</span>) &amp; lời giải (<span className="font-mono-code">\loigiai&#123;...&#125;</span>, <span className="font-mono-code">Lời giải:...</span>) ngay trong mã; phần bên dưới là tùy chọn.
@@ -1645,11 +1531,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
             value={rawLatex}
             onChange={(e) => setRawLatex(e.target.value)}
             rows={8}
-            placeholder={
-              examFormat === 'full_essay'
-                ? 'Dán đề tự luận (\\begin{bt}...\\loigiai{...}\\end{bt} hoặc Bài 1: ... Lời giải: ...) vào đây...'
-                : 'Dán mã LaTeX đề thi vào đây — hỗ trợ ghi sẵn đáp án (\\True, \\shortans{...}, \\dapso{...}, Đáp án: A) và lời giải chi tiết (\\loigiai{...}, Lời giải: ...) ngay trong từng câu...'
-            }
+            placeholder="Dán mã LaTeX đề thi vào đây (hỗ trợ Trắc nghiệm ABCD, Đúng/Sai, Trả lời ngắn và Tự luận \begin{bt}...\end{bt}) — có thể ghi sẵn đáp án & lời giải chi tiết ngay trong từng câu..."
             className="w-full rounded-xl border border-slate-300 bg-slate-50/50 focus:bg-white p-4 font-mono-code text-xs sm:text-sm text-slate-800 leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-600 transition-colors"
           />
 
@@ -1666,11 +1548,11 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
 
               <button
                 type="button"
-                onClick={() => setRawLatex(SAMPLE_LATEX_BY_FORMAT[examFormat])}
+                onClick={() => setRawLatex(SAMPLE_COMBINED_LATEX)}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-lg border border-blue-200 bg-blue-50 text-xs sm:text-sm font-semibold text-blue-800 hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0"
               >
                 <Code2 className="w-4 h-4" />
-                Nạp mẫu LaTeX ({getExamFormatLabel(examFormat)})
+                Nạp mẫu LaTeX (Form Tổng hợp)
               </button>
 
               {rawLatex.trim() && (
@@ -2110,35 +1992,13 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                {examFormat !== 'thpt_2025' && (
-                  <button
-                    type="button"
-                    onClick={handleDistributeTenPoints}
-                    className="px-2.5 py-1 rounded-md border border-blue-200 bg-white text-xs font-semibold text-blue-800 hover:bg-blue-50 whitespace-nowrap shrink-0"
-                  >
-                    Chia đều thang 10đ
-                  </button>
-                )}
-                {examFormat === 'full_essay' &&
-                  questions.some((q) => q.type !== 'essay') && (
-                    <button
-                      type="button"
-                      onClick={() => handleConvertAllToType('essay')}
-                      className="px-2.5 py-1 rounded-md border border-amber-300 bg-amber-50 text-xs font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap shrink-0"
-                    >
-                      Chuyển toàn bộ sang Tự luận
-                    </button>
-                  )}
-                {examFormat === 'full_mcq' &&
-                  questions.some((q) => q.type !== 'mcq') && (
-                    <button
-                      type="button"
-                      onClick={() => handleConvertAllToType('mcq')}
-                      className="px-2.5 py-1 rounded-md border border-amber-300 bg-amber-50 text-xs font-semibold text-amber-900 hover:bg-amber-100 whitespace-nowrap shrink-0"
-                    >
-                      Chuyển toàn bộ sang Trắc nghiệm ABCD
-                    </button>
-                  )}
+                <button
+                  type="button"
+                  onClick={handleDistributeTenPoints}
+                  className="px-2.5 py-1 rounded-md border border-blue-200 bg-white text-xs font-semibold text-blue-800 hover:bg-blue-50 whitespace-nowrap shrink-0"
+                >
+                  Chia đều thang 10đ
+                </button>
               </div>
             </div>
 
@@ -2149,32 +2009,23 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                     { id: 'all', label: `Tất cả (${questions.length})`, show: true },
                     {
                       id: 'I',
-                      label: `Phần I ABCD (${questions.filter((q) => q.part === 'I').length})`,
-                      show:
-                        examFormat === 'thpt_2025' ||
-                        questions.some((q) => q.part === 'I'),
+                      label: `Trắc nghiệm ABCD (${questions.filter((q) => q.part === 'I').length})`,
+                      show: true,
                     },
                     {
                       id: 'II',
-                      label: `Phần II Đ/S (${questions.filter((q) => q.part === 'II').length})`,
-                      show:
-                        examFormat === 'thpt_2025' ||
-                        questions.some((q) => q.part === 'II'),
+                      label: `Đúng/Sai (${questions.filter((q) => q.part === 'II').length})`,
+                      show: true,
                     },
                     {
                       id: 'III',
-                      label: `Phần III Ngắn (${questions.filter((q) => q.part === 'III').length})`,
-                      show:
-                        examFormat === 'thpt_2025' ||
-                        questions.some((q) => q.part === 'III'),
+                      label: `Trả lời ngắn (${questions.filter((q) => q.part === 'III').length})`,
+                      show: true,
                     },
                     {
                       id: 'TL',
                       label: `Tự luận (${questions.filter((q) => q.part === 'TL' || q.type === 'essay').length})`,
-                      show:
-                        examFormat === 'full_essay' ||
-                        examFormat === 'mixed' ||
-                        questions.some((q) => q.part === 'TL' || q.type === 'essay'),
+                      show: true,
                     },
                     { id: 'issues', label: `Cần rà soát (${issueCount})`, show: true },
                   ] as const

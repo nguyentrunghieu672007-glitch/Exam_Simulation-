@@ -1220,9 +1220,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                                 ? 'Đã ghi nhận bài làm tự luận · Chờ giáo viên chấm'
                                 : essayCnt > 0
                                   ? `Đã chấm phần trắc nghiệm (${submittedResult.objectiveMaxScore}đ) · ${essayCnt} câu tự luận (${submittedResult.essayMaxScore}đ) chờ chấm`
-                                  : examFormat === 'full_mcq'
-                                    ? `Đã chấm điểm trắc nghiệm ABCD (${questions.length} câu)`
-                                    : 'Đã chấm điểm theo quy chuẩn THPT 2025'}
+                                  : `Đã chấm điểm (${questions.length} câu)`}
                             </div>
                             <h2 className="text-2xl font-display font-bold text-slate-900">
                               Kết quả bài thi của bạn
@@ -1230,9 +1228,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                             <p className="text-xs text-slate-500 mt-1">
                               {isPureEssay
                                 ? 'Đối chiếu lời giải chi tiết hoặc hướng dẫn chấm ở từng câu bên dưới.'
-                                : examFormat === 'thpt_2025'
-                                  ? 'Trắc nghiệm ABCD: 0,25đ/câu · Đúng/Sai: sai 0 ý 1,0đ, sai 1 ý 0,5đ, sai 2 ý 0,25đ, sai 3 ý 0,1đ, sai 4 ý 0đ · Trả lời ngắn: 0,5đ/câu'
-                                  : `Cấu trúc ${getExamFormatLabel(examFormat)} · Thang điểm tổng ${submittedResult.maxScore}đ.`}
+                                : `Cấu trúc ${getExamFormatLabel(examFormat)} · Thang điểm tổng ${submittedResult.maxScore}đ.`}
                             </p>
                           </div>
                           <div className="flex items-baseline gap-2">
@@ -1257,7 +1253,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                           {part1Questions.length > 0 && (
                             <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
                               <div className="text-xs text-slate-500">
-                                {examFormat === 'full_mcq' ? 'Trắc nghiệm ABCD' : 'Phần I (ABCD)'}
+                                Phần I (ABCD)
                               </div>
                               <div className="text-lg font-display font-bold text-slate-900 tabular-nums mt-0.5">
                                 {submittedResult.part1Score} đ

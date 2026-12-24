@@ -143,13 +143,7 @@ export const ExamPdfPrintModal: React.FC<ExamPdfPrintModalProps> = ({
           >
             <div style={{ textAlign: 'center', width: '42%' }}>
               <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase' }}>
-                {effectiveFormat === 'full_mcq'
-                  ? 'ĐỀ THI TRẮC NGHIỆM ABCD'
-                  : effectiveFormat === 'full_essay'
-                    ? 'ĐỀ THI TỰ LUẬN'
-                    : effectiveFormat === 'mixed'
-                      ? 'ĐỀ KIỂM TRA TỔNG HỢP'
-                      : 'ĐỀ LUYỆN TẬP CHUẨN THPT 2025'}
+                ĐỀ KIỂM TRA TỔNG HỢP
               </div>
               {grade !== 'THPTQG' && (
                 <div
