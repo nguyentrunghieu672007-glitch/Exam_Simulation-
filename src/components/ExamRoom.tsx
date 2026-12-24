@@ -24,6 +24,7 @@ import {
   Play,
   Plus,
   Printer,
+  RotateCcw,
   X,
   XCircle,
 } from 'lucide-react';
@@ -55,6 +56,7 @@ interface ExamRoomProps {
     grading: ExamGradingResult,
     durationSeconds: number,
   ) => void;
+  instantCheckMode?: boolean;
 }
 
 export const ExamRoom: React.FC<ExamRoomProps> = ({
@@ -62,10 +64,12 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
   questions,
   onExit,
   onComplete,
+  instantCheckMode = false,
 }) => {
   const storageKey = `exam_draft_${exam.id}`;
 
   const [answers, setAnswers] = useState<StudentAnswersMap>(() => {
+    if (instantCheckMode) return {};
     try {
       const saved = localStorage.getItem(storageKey);
       return saved ? (JSON.parse(saved) as StudentAnswersMap) : {};
@@ -73,15 +77,17 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
       return {};
     }
   });
+  const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
   const [flaggedIds, setFlaggedIds] = useState<string[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [viewMode, setViewMode] = useState<'single' | 'all'>('single');
-  const isUnlimitedTime = !exam.durationMinutes || exam.durationMinutes <= 0;
+  const isUnlimitedTime =
+    instantCheckMode || !exam.durationMinutes || exam.durationMinutes <= 0;
   const [secondsLeft, setSecondsLeft] = useState(
     isUnlimitedTime ? 0 : exam.durationMinutes * 60,
   );
   const startedAtRef = React.useRef<number | null>(
-    questions.length === 0 ? Date.now() : null,
+    instantCheckMode || questions.length === 0 ? Date.now() : null,
   );
   const [submittedResult, setSubmittedResult] = useState<ExamGradingResult | null>(null);
   const [reviewFilter, setReviewFilter] = useState<'all' | 'wrong' | 'correct'>('all');
@@ -90,9 +96,11 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const safePdfHref = useMemo(() => getSafePdfHref(exam.pdfUrl), [exam.pdfUrl]);
-  const canShowScore = exam.showScoreToStudent !== false;
-  const canShowExplanation = exam.showExplanationToStudent !== false;
-  const [hasStarted, setHasStarted] = useState<boolean>(() => questions.length === 0);
+  const canShowScore = instantCheckMode || exam.showScoreToStudent !== false;
+  const canShowExplanation = instantCheckMode || exam.showExplanationToStudent !== false;
+  const [hasStarted, setHasStarted] = useState<boolean>(
+    () => instantCheckMode || questions.length === 0,
+  );
   const [showPdfPrintModal, setShowPdfPrintModal] = useState(false);
   const [navWidth, setNavWidth] = useState<number>(() => {
     try {
@@ -122,13 +130,13 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
   }, [hasStarted]);
 
   useEffect(() => {
-    if (submittedResult) return;
+    if (submittedResult || instantCheckMode) return;
     try {
       localStorage.setItem(storageKey, JSON.stringify(answers));
     } catch {
       // Ignore storage quota errors
     }
-  }, [answers, storageKey, submittedResult]);
+  }, [answers, storageKey, submittedResult, instantCheckMode]);
 
   useEffect(() => {
     if (submittedResult || !hasStarted || isUnlimitedTime) return;
@@ -281,7 +289,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
   };
 
   const setMcqAnswer = (questionId: string, optionKey: 'A' | 'B' | 'C' | 'D') => {
-    if (submittedResult) return;
+    if (submittedResult || (instantCheckMode && revealedIds[questionId])) return;
     setAnswers((prev) => ({
       ...prev,
       [questionId]: { ...prev[questionId], mcqChoice: optionKey },
@@ -293,7 +301,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
     statementId: 'a' | 'b' | 'c' | 'd',
     value: boolean,
   ) => {
-    if (submittedResult) return;
+    if (submittedResult || (instantCheckMode && revealedIds[questionId])) return;
     setAnswers((prev) => ({
       ...prev,
       [questionId]: {
@@ -307,7 +315,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
   };
 
   const setShortAnswer = (questionId: string, rawVal: string) => {
-    if (submittedResult) return;
+    if (submittedResult || (instantCheckMode && revealedIds[questionId])) return;
     const cleaned = rawVal.replace(/[^0-9.,-]/g, '').slice(0, 4);
     setAnswers((prev) => ({
       ...prev,
@@ -316,11 +324,28 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
   };
 
   const setEssayAnswer = (questionId: string, rawVal: string) => {
-    if (submittedResult) return;
+    if (submittedResult || (instantCheckMode && revealedIds[questionId])) return;
     setAnswers((prev) => ({
       ...prev,
       [questionId]: { ...prev[questionId], essayText: rawVal.slice(0, 6000) },
     }));
+  };
+
+  const handleCheckSingleQuestion = (questionId: string) => {
+    setRevealedIds((prev) => ({ ...prev, [questionId]: true }));
+  };
+
+  const handleResetSingleQuestion = (questionId: string) => {
+    setRevealedIds((prev) => {
+      const next = { ...prev };
+      delete next[questionId];
+      return next;
+    });
+    setAnswers((prev) => {
+      const next = { ...prev };
+      delete next[questionId];
+      return next;
+    });
   };
 
   const toggleFlag = (questionId: string) => {
@@ -358,7 +383,15 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
 
   const renderQuestionCard = (q: ExamQuestion, index: number) => {
     const ans = answers[q.id] || {};
-    const gradeInfo = submittedResult?.perQuestion[q.id];
+    const isSingleRevealed = instantCheckMode && Boolean(revealedIds[q.id]);
+    const isCardRevealed = Boolean(submittedResult) || isSingleRevealed;
+    const gradeInfo = submittedResult
+      ? submittedResult.perQuestion[q.id]
+      : isSingleRevealed
+        ? gradeExam([q], { [q.id]: ans }, examFormat).perQuestion[q.id]
+        : undefined;
+    const hasAnyInput =
+      isQuestionAnswered(q) || isQuestionPartial(q);
     const isFlagged = flaggedIds.includes(q.id);
     const shortVal = ans.shortInput || '';
     const shortValid = isValidShortAnswerFormat(shortVal);
@@ -394,7 +427,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            {submittedResult && canShowScore && gradeInfo && (
+            {isCardRevealed && canShowScore && gradeInfo && (
               gradeInfo.type === 'essay' ? (
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-md bg-blue-50 text-blue-800">
                   <span>Tự luận · Chờ chấm</span>
@@ -481,9 +514,9 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
             {q.options.map((opt) => {
               const isSelected = ans.mcqChoice === opt.key;
-              const isCorrectKey = submittedResult && canShowScore && q.correctOption === opt.key;
+              const isCorrectKey = isCardRevealed && canShowScore && q.correctOption === opt.key;
               const isWrongSelected =
-                submittedResult &&
+                isCardRevealed &&
                 canShowScore &&
                 isSelected &&
                 q.correctOption &&
@@ -493,7 +526,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                 'border-slate-200 bg-white text-slate-800 hover:border-slate-300 hover:bg-slate-50';
               let badgeClass = 'border-slate-300 bg-slate-50 text-slate-700';
 
-              if (submittedResult && canShowScore) {
+              if (isCardRevealed && canShowScore) {
                 if (isCorrectKey) {
                   cardClass = 'border-emerald-500 bg-emerald-50/70 text-emerald-950';
                   badgeClass = 'border-emerald-600 bg-emerald-600 text-white';
@@ -510,7 +543,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                 <button
                   key={opt.key}
                   type="button"
-                  disabled={Boolean(submittedResult)}
+                  disabled={isCardRevealed}
                   onClick={() => setMcqAnswer(q.id, opt.key)}
                   className={`flex items-start gap-3.5 p-4 rounded-xl border text-left transition-all min-h-[54px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${cardClass}`}
                 >
@@ -534,10 +567,10 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                       />
                     )}
                   </span>
-                  {submittedResult && canShowScore && isCorrectKey && (
+                  {isCardRevealed && canShowScore && isCorrectKey && (
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-1" />
                   )}
-                  {submittedResult && canShowScore && isWrongSelected && (
+                  {isCardRevealed && canShowScore && isWrongSelected && (
                     <XCircle className="w-4 h-4 text-red-600 shrink-0 mt-1" />
                   )}
                 </button>
@@ -561,13 +594,13 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                 const chosen = ans.tfChoices?.[st.id];
                 const hasChosen = typeof chosen === 'boolean';
                 const isSubCorrect =
-                  submittedResult && canShowScore && hasChosen && chosen === st.isTrue;
+                  isCardRevealed && canShowScore && hasChosen && chosen === st.isTrue;
 
                 return (
                   <div
                     key={st.id}
                     className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 ${
-                      submittedResult && canShowScore
+                      isCardRevealed && canShowScore
                         ? isSubCorrect
                           ? 'bg-emerald-50/40'
                           : 'bg-red-50/40'
@@ -584,7 +617,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                      {submittedResult && canShowScore && (
+                      {isCardRevealed && canShowScore && (
                         <span
                           className={`text-xs font-medium mr-1 ${
                             isSubCorrect ? 'text-emerald-700' : 'text-red-700'
@@ -596,7 +629,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
 
                       <button
                         type="button"
-                        disabled={Boolean(submittedResult)}
+                        disabled={isCardRevealed}
                         onClick={() => setTfAnswer(q.id, st.id, true)}
                         className={`px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors min-w-[74px] min-h-[40px] flex items-center justify-center gap-1 whitespace-nowrap shrink-0 ${
                           chosen === true
@@ -610,7 +643,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
 
                       <button
                         type="button"
-                        disabled={Boolean(submittedResult)}
+                        disabled={isCardRevealed}
                         onClick={() => setTfAnswer(q.id, st.id, false)}
                         className={`px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors min-w-[74px] min-h-[40px] flex items-center justify-center gap-1 whitespace-nowrap shrink-0 ${
                           chosen === false
@@ -650,7 +683,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                     <div
                       key={slot}
                       className={`w-12 h-14 rounded-lg border-2 flex items-center justify-center font-mono-code text-xl font-semibold transition-colors ${
-                        submittedResult && canShowScore
+                        isCardRevealed && canShowScore
                           ? gradeInfo?.isCorrect
                             ? 'border-emerald-500 bg-emerald-50 text-emerald-800'
                             : 'border-red-400 bg-red-50 text-red-800'
@@ -671,13 +704,13 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                   type="text"
                   inputMode="decimal"
                   maxLength={4}
-                  disabled={Boolean(submittedResult)}
+                  disabled={isCardRevealed}
                   value={shortVal}
                   onChange={(e) => setShortAnswer(q.id, e.target.value)}
                   placeholder="Ví dụ: -1,5 hoặc 24"
                   className="w-44 px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white font-mono-code text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-blue-600 disabled:bg-slate-100"
                 />
-                {!submittedResult && (
+                {!isCardRevealed && (
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
@@ -725,7 +758,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
               </p>
             )}
 
-            {submittedResult && canShowScore && (
+            {isCardRevealed && canShowScore && (
               <div className="pt-2 border-t border-slate-200 flex items-center gap-3 text-sm">
                 <span className="text-slate-600">Đáp án chuẩn:</span>
                 <span className="font-mono-code font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded">
@@ -755,14 +788,14 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
 
             <textarea
               rows={6}
-              disabled={Boolean(submittedResult)}
+              disabled={isCardRevealed}
               value={ans.essayText || ''}
               onChange={(e) => setEssayAnswer(q.id, e.target.value)}
               placeholder="Nhập lời giải, các bước biến đổi và kết luận của bạn tại đây..."
               className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:bg-slate-100 disabled:text-slate-700"
             />
 
-            {!submittedResult && ans.essayText && (
+            {!isCardRevealed && ans.essayText && (
               <div className="flex justify-end">
                 <button
                   type="button"
@@ -776,8 +809,37 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
           </div>
         )}
 
-        {/* Exact Right/Wrong & Correct Answer Block after Submission (No AI Explanations) */}
-        {submittedResult && canShowScore && gradeInfo && (
+        {/* Admin Instant Check Button under each question */}
+        {instantCheckMode && !submittedResult && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+            {!isSingleRevealed ? (
+              <button
+                type="button"
+                onClick={() => handleCheckSingleQuestion(q.id)}
+                className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+                  hasAnyInput
+                    ? 'bg-blue-700 text-white hover:bg-blue-800'
+                    : 'border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100'
+                }`}
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>{hasAnyInput ? 'Nộp câu này' : 'Nộp câu này / Xem đáp án'}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => handleResetSingleQuestion(q.id)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Làm lại câu này</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Exact Right/Wrong & Correct Answer Block after Submission / Instant Check */}
+        {isCardRevealed && canShowScore && gradeInfo && (
           <div className="pt-3 border-t border-slate-100">
             {gradeInfo.type === 'essay' ? (
               <div className="rounded-lg border border-blue-200 bg-blue-50/60 text-blue-950 px-4 py-3 text-sm flex flex-wrap items-center justify-between gap-2">
@@ -851,7 +913,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
           </div>
         )}
 
-        {submittedResult && (q.explanation?.trim() || q.explanationImageUrl) && (
+        {isCardRevealed && (q.explanation?.trim() || q.explanationImageUrl) && (
           canShowExplanation ? (
             <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50/40 px-4 py-3.5 space-y-2">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-blue-800">
@@ -911,10 +973,15 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
             const answered = isQuestionAnswered(q);
             const partial = isQuestionPartial(q);
             const flagged = flaggedIds.includes(q.id);
-            const gradeInfo = submittedResult?.perQuestion[q.id];
+            const isNavRevealed = instantCheckMode && Boolean(revealedIds[q.id]);
+            const gradeInfo = submittedResult
+              ? submittedResult.perQuestion[q.id]
+              : isNavRevealed
+                ? gradeExam([q], { [q.id]: answers[q.id] || {} }, examFormat).perQuestion[q.id]
+                : undefined;
 
             let btnStyle = 'bg-white border-slate-200 text-slate-700 hover:border-slate-400';
-            if (submittedResult && canShowScore && gradeInfo) {
+            if ((submittedResult || isNavRevealed) && canShowScore && gradeInfo) {
               if (gradeInfo.type === 'essay') {
                 btnStyle = answered
                   ? 'bg-blue-600 border-blue-600 text-white'
@@ -980,7 +1047,9 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
-              onClick={() => (submittedResult ? onExit() : setShowExitConfirm(true))}
+              onClick={() =>
+                submittedResult || instantCheckMode ? onExit() : setShowExitConfirm(true)
+              }
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
@@ -992,6 +1061,12 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
               </h1>
               <div className="text-xs text-slate-500 truncate hidden sm:flex items-center gap-2">
                 <span>{exam.subject}</span>
+                {instantCheckMode && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-semibold text-blue-700">Chế độ Admin · Chữa từng câu</span>
+                  </>
+                )}
                 <span aria-hidden="true">·</span>
                 <span className="tabular-nums">Đã hoàn thành {answeredCount}/{questions.length} câu</span>
               </div>

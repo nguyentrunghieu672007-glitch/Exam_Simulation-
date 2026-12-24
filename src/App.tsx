@@ -89,6 +89,7 @@ function MainApp() {
   const [activeExamSession, setActiveExamSession] = useState<{
     exam: Exam;
     questions: ExamQuestion[];
+    instantCheckMode?: boolean;
   } | null>(null);
   const [editingExam, setEditingExam] = useState<{
     exam: Exam;
@@ -257,6 +258,7 @@ function MainApp() {
     durationSeconds: number,
   ) => {
     if (!activeExamSession) return;
+    if (activeExamSession.instantCheckMode) return;
     const { exam, questions } = activeExamSession;
 
     if (user) {
@@ -443,6 +445,7 @@ function MainApp() {
         questions={activeExamSession.questions}
         onExit={() => setActiveExamSession(null)}
         onComplete={handleExamCompleted}
+        instantCheckMode={Boolean(activeExamSession.instantCheckMode)}
       />
     );
   }
@@ -988,6 +991,9 @@ function MainApp() {
             availableExams={allExams}
             onRequestSignIn={handleSignIn}
             onStartAssignedExam={(assignedExam) => handleStartExam(assignedExam)}
+            onStartAdminPractice={(exam, questions) =>
+              setActiveExamSession({ exam, questions, instantCheckMode: true })
+            }
             onNotify={showToast}
           />
         )}

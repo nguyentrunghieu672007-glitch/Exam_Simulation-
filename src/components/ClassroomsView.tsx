@@ -14,6 +14,7 @@ import {
   FileText,
   KeyRound,
   LogIn,
+  Play,
   Plus,
   RefreshCw,
   Search,
@@ -85,6 +86,7 @@ interface ClassroomsViewProps {
   availableExams: Exam[];
   onRequestSignIn: () => void;
   onStartAssignedExam: (exam: Exam) => void;
+  onStartAdminPractice?: (exam: Exam, questions: ExamQuestion[]) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -94,6 +96,7 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
   availableExams,
   onRequestSignIn,
   onStartAssignedExam,
+  onStartAdminPractice,
   onNotify,
 }) => {
   // Teacher state
@@ -151,6 +154,7 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
     teacherAssetExam: Pick<Exam, 'id' | 'isPersonal' | 'isSample'> & { sourceExamId?: string };
   } | null>(null);
   const [loadingPreviewExamId, setLoadingPreviewExamId] = useState<string | null>(null);
+  const [loadingPracticeExamId, setLoadingPracticeExamId] = useState<string | null>(null);
 
   // Student state
   const [enrolledClasses, setEnrolledClasses] = useState<StudentEnrolledClass[]>([]);
@@ -1023,6 +1027,33 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
     }
   };
 
+  const handleStartAdminPracticeExam = async (targetExam: Exam, sourceExamId?: string) => {
+    if (!onStartAdminPractice) return;
+    setLoadingPracticeExamId(targetExam.id);
+    try {
+      let loaded = await fetchExamQuestions(targetExam, user.uid).catch(() => []);
+      if (loaded.length === 0 && sourceExamId) {
+        const sourceFromList = availableExams.find((e) => e.id === sourceExamId);
+        const sourceCandidate: Exam = sourceFromList || {
+          ...targetExam,
+          id: sourceExamId,
+          classId: undefined,
+          assignmentId: undefined,
+        };
+        loaded = await fetchExamQuestions(sourceCandidate, user.uid).catch(() => []);
+      }
+      if (loaded.length === 0) {
+        onNotify('Không tìm thấy câu hỏi nào trong đề thi này.');
+        return;
+      }
+      onStartAdminPractice(targetExam, loaded);
+    } catch (err) {
+      onNotify(formatFirestoreUiError(err, 'Không thể mở chế độ làm đề từng câu.'));
+    } finally {
+      setLoadingPracticeExamId(null);
+    }
+  };
+
   const handlePreviewExamDetail = async (targetExam: Exam, sourceExamId?: string) => {
     setLoadingPreviewExamId(targetExam.id);
     try {
@@ -1717,6 +1748,31 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                                       )}
                                       <span>{canShowExplanation ? 'Hiện lời giải' : 'Ẩn lời giải'}</span>
                                     </button>
+                                    {onStartAdminPractice && (
+                                      <button
+                                        type="button"
+                                        disabled={loadingPracticeExamId === asg.id}
+                                        onClick={() =>
+                                          handleStartAdminPracticeExam(
+                                            {
+                                              ...asg,
+                                              classId: selectedClassroom.id,
+                                              assignmentId: asg.id,
+                                            },
+                                            asg.sourceExamId,
+                                          )
+                                        }
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-50 whitespace-nowrap"
+                                        title="Làm đề trực tiếp và bấm Nộp từng câu để hiện ngay đáp án & lời giải chi tiết"
+                                      >
+                                        <Play className="w-3.5 h-3.5" />
+                                        <span>
+                                          {loadingPracticeExamId === asg.id
+                                            ? 'Đang mở...'
+                                            : 'Làm đề (chữa từng câu)'}
+                                        </span>
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
                                       disabled={loadingPreviewExamId === asg.id}
@@ -1883,6 +1939,22 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                                   </div>
 
                                   <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                    {onStartAdminPractice && (
+                                      <button
+                                        type="button"
+                                        disabled={loadingPracticeExamId === ex.id}
+                                        onClick={() => handleStartAdminPracticeExam(ex)}
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-50 whitespace-nowrap"
+                                        title="Làm đề trực tiếp và bấm Nộp từng câu để hiện ngay đáp án & lời giải chi tiết"
+                                      >
+                                        <Play className="w-3.5 h-3.5" />
+                                        <span>
+                                          {loadingPracticeExamId === ex.id
+                                            ? 'Đang mở...'
+                                            : 'Làm đề (chữa từng câu)'}
+                                        </span>
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
                                       disabled={loadingPreviewExamId === ex.id}
