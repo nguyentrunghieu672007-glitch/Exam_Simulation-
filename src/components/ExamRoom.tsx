@@ -34,6 +34,7 @@ import type {
   StudentAnswersMap,
 } from '../types/exam';
 import {
+  formatDurationLabel,
   formatExamStructureSummary,
   getExamFormatLabel,
   getSafePdfHref,
@@ -75,7 +76,13 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
   const [flaggedIds, setFlaggedIds] = useState<string[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [viewMode, setViewMode] = useState<'single' | 'all'>('single');
-  const [secondsLeft, setSecondsLeft] = useState(exam.durationMinutes * 60);
+  const isUnlimitedTime = !exam.durationMinutes || exam.durationMinutes <= 0;
+  const [secondsLeft, setSecondsLeft] = useState(
+    isUnlimitedTime ? 0 : exam.durationMinutes * 60,
+  );
+  const startedAtRef = React.useRef<number | null>(
+    questions.length === 0 ? Date.now() : null,
+  );
   const [submittedResult, setSubmittedResult] = useState<ExamGradingResult | null>(null);
   const [reviewFilter, setReviewFilter] = useState<'all' | 'wrong' | 'correct'>('all');
   const [zoomedImageUrl, setZoomedImageUrl] = useState<string | null>(null);
@@ -106,7 +113,13 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
   const [isDraggingNav, setIsDraggingNav] = useState(false);
   const dragStartRef = React.useRef<{ x: number; width: number } | null>(null);
 
-  const totalSeconds = exam.durationMinutes * 60;
+  const totalSeconds = isUnlimitedTime ? 0 : exam.durationMinutes * 60;
+
+  useEffect(() => {
+    if (hasStarted && startedAtRef.current === null) {
+      startedAtRef.current = Date.now();
+    }
+  }, [hasStarted]);
 
   useEffect(() => {
     if (submittedResult) return;
@@ -118,7 +131,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
   }, [answers, storageKey, submittedResult]);
 
   useEffect(() => {
-    if (submittedResult || !hasStarted) return;
+    if (submittedResult || !hasStarted || isUnlimitedTime) return;
     const timer = window.setInterval(() => {
       setSecondsLeft((prev) => {
         if (prev <= 1) {
@@ -129,7 +142,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [submittedResult, hasStarted]);
+  }, [submittedResult, hasStarted, isUnlimitedTime]);
 
   useEffect(() => {
     try {
@@ -170,11 +183,11 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
   }, [isDraggingNav]);
 
   useEffect(() => {
-    if (secondsLeft === 0 && hasStarted && !submittedResult) {
+    if (!isUnlimitedTime && secondsLeft === 0 && hasStarted && !submittedResult) {
       handleFinalizeSubmit();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [secondsLeft, hasStarted]);
+  }, [secondsLeft, hasStarted, isUnlimitedTime]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -251,7 +264,12 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
 
   const handleFinalizeSubmit = () => {
     const result = gradeExam(questions, answers, examFormat);
-    const elapsed = Math.max(1, totalSeconds - secondsLeft);
+    const elapsed = isUnlimitedTime
+      ? Math.max(
+          1,
+          startedAtRef.current ? Math.round((Date.now() - startedAtRef.current) / 1000) : 1,
+        )
+      : Math.max(1, totalSeconds - secondsLeft);
     setSubmittedResult(result);
     setShowSubmitConfirm(false);
     try {
@@ -335,8 +353,8 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
     return hrs > 0 ? `${String(hrs).padStart(2, '0')}:${mm}:${ss}` : `${mm}:${ss}`;
   };
 
-  const isLowTime = secondsLeft <= 300;
-  const isCriticalTime = secondsLeft <= 120;
+  const isLowTime = !isUnlimitedTime && secondsLeft <= 300;
+  const isCriticalTime = !isUnlimitedTime && secondsLeft <= 120;
 
   const renderQuestionCard = (q: ExamQuestion, index: number) => {
     const ans = answers[q.id] || {};
@@ -1009,16 +1027,20 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
               hasStarted ? (
                 <>
                   <div
-                    className={`flex items-center gap-2 px-3.5 py-2 rounded-lg border text-sm font-mono-code font-semibold tabular-nums whitespace-nowrap shrink-0 ${
-                      isCriticalTime
-                        ? 'bg-red-50 border-red-200 text-red-700'
-                        : isLowTime
-                          ? 'bg-amber-50 border-amber-200 text-amber-800'
-                          : 'bg-slate-50 border-slate-200 text-slate-900'
+                    className={`flex items-center gap-2 px-3.5 py-2 rounded-lg border text-sm font-semibold tabular-nums whitespace-nowrap shrink-0 ${
+                      isUnlimitedTime
+                        ? 'bg-blue-50 border-blue-200 text-blue-800'
+                        : isCriticalTime
+                          ? 'bg-red-50 border-red-200 text-red-700 font-mono-code'
+                          : isLowTime
+                            ? 'bg-amber-50 border-amber-200 text-amber-800 font-mono-code'
+                            : 'bg-slate-50 border-slate-200 text-slate-900 font-mono-code'
                     }`}
                   >
                     <Clock className="w-4 h-4" />
-                    <span>{formatCountdown(secondsLeft)}</span>
+                    <span>
+                      {isUnlimitedTime ? '∞ Không giới hạn' : formatCountdown(secondsLeft)}
+                    </span>
                   </div>
 
                   <button
@@ -1075,7 +1097,11 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                 {exam.title}
               </h2>
               <p className="text-sm text-slate-600 leading-relaxed">
-                Thời gian làm bài: <strong className="text-slate-900">{exam.durationMinutes} phút</strong> · Cấu trúc:{' '}
+                Thời gian làm bài:{' '}
+                <strong className="text-slate-900">
+                  {formatDurationLabel(exam.durationMinutes)}
+                </strong>{' '}
+                · Cấu trúc:{' '}
                 <strong className="text-slate-900">
                   {formatExamStructureSummary({
                     ...exam,
@@ -1087,7 +1113,10 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                     totalQuestions: questions.length,
                   })}
                 </strong>
-                . Đồng hồ sẽ bắt đầu đếm ngược khi bạn bấm &quot;Bắt đầu làm bài ngay&quot;.
+                .{' '}
+                {isUnlimitedTime
+                  ? 'Đề thi không giới hạn thời gian — bạn có thể làm bài thoải mái và bấm Nộp bài khi hoàn tất.'
+                  : 'Đồng hồ sẽ bắt đầu đếm ngược khi bạn bấm "Bắt đầu làm bài ngay".'}
               </p>
             </div>
 
@@ -1691,11 +1720,20 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
               <strong className="text-slate-900 tabular-nums">
                 {answeredCount}/{questions.length}
               </strong>{' '}
-              câu hỏi. Thời gian còn lại:{' '}
-              <strong className="font-mono-code text-slate-900">
-                {formatCountdown(secondsLeft)}
-              </strong>
-              .{' '}
+              câu hỏi.{' '}
+              {isUnlimitedTime ? (
+                <>
+                  Thời gian làm bài: <strong className="text-slate-900">Không giới hạn</strong>.{' '}
+                </>
+              ) : (
+                <>
+                  Thời gian còn lại:{' '}
+                  <strong className="font-mono-code text-slate-900">
+                    {formatCountdown(secondsLeft)}
+                  </strong>
+                  .{' '}
+                </>
+              )}
               {canShowScore
                 ? 'Sau khi nộp bài, hệ thống sẽ chấm điểm ngay lập tức.'
                 : 'Sau khi nộp bài, kết quả sẽ được lưu và gửi tới giáo viên.'}

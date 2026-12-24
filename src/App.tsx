@@ -53,6 +53,7 @@ import type {
   WrongQuestionRecord,
 } from './types/exam';
 import {
+  formatDurationLabel,
   formatExamStructureSummary,
   getExamFormatLabel,
   getGradeLabel,
@@ -892,7 +893,7 @@ function MainApp() {
                           <div className="flex items-center justify-between text-xs text-slate-500 tabular-nums">
                             <span className="inline-flex items-center gap-1">
                               <Clock className="w-3.5 h-3.5" />
-                              {exam.durationMinutes} phút
+                              {formatDurationLabel(exam.durationMinutes)}
                             </span>
                             <span>{formatExamStructureSummary(exam)}</span>
                           </div>

@@ -58,6 +58,7 @@ import {
   compressOptionImage,
   compressQuestionImage,
   EXAM_FORMAT_OPTIONS,
+  formatDurationLabel,
   formatExamStructureSummary,
   getEffectiveQuestionTopic,
   getExamFormatLabel,
@@ -197,6 +198,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
   const [sourceCode, setSourceCode] = useState('Mã đề 101');
   const [description, setDescription] = useState('');
   const [durationMinutes, setDurationMinutes] = useState(90);
+  const [lastFiniteDuration, setLastFiniteDuration] = useState(90);
   const [status, setStatus] = useState<ExamStatus>('published');
   const [showScoreToStudent, setShowScoreToStudent] = useState(true);
 
@@ -319,7 +321,12 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     setExamFormat(resolveExamFormat(ex, qs));
     setSourceCode(ex.sourceCode || '');
     setDescription(ex.description || '');
-    setDurationMinutes(ex.durationMinutes || 90);
+    const nextDuration =
+      ex.durationMinutes !== undefined && ex.durationMinutes !== null && Number(ex.durationMinutes) <= 0
+        ? 0
+        : Number(ex.durationMinutes) || 90;
+    setDurationMinutes(nextDuration);
+    if (nextDuration > 0) setLastFiniteDuration(nextDuration);
     setStatus(ex.status || 'published');
     setShowScoreToStudent(ex.showScoreToStudent !== false);
     setQuestions(qs);
@@ -1098,7 +1105,8 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
             examFormat: effectiveFormat,
             ...counts,
           })}.`,
-        durationMinutes: Number(durationMinutes) || 90,
+        durationMinutes:
+          Number(durationMinutes) <= 0 ? 0 : Number(durationMinutes) || 90,
         status: saveAsPersonal ? ('published' as ExamStatus) : status,
         pdfUrl: editingExam?.exam.pdfUrl || '',
         pdfFileName: editingExam?.exam.pdfFileName || '',
@@ -1162,7 +1170,8 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
       grade,
       sourceCode,
       examFormat,
-      durationMinutes: Number(durationMinutes) || 90,
+      durationMinutes:
+        Number(durationMinutes) <= 0 ? 0 : Number(durationMinutes) || 90,
       status: 'draft',
       showScoreToStudent,
       ...counts,
@@ -1184,7 +1193,8 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
           grade,
           sourceCode,
           examFormat,
-          durationMinutes: Number(durationMinutes) || 90,
+          durationMinutes:
+            Number(durationMinutes) <= 0 ? 0 : Number(durationMinutes) || 90,
           status,
           showScoreToStudent,
           ...counts,
@@ -1196,7 +1206,8 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
           grade,
           sourceCode,
           examFormat,
-          durationMinutes: Number(durationMinutes) || 90,
+          durationMinutes:
+            Number(durationMinutes) <= 0 ? 0 : Number(durationMinutes) || 90,
           status,
           showScoreToStudent,
           ...counts,
@@ -1346,15 +1357,44 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
               </select>
             </div>
             <div className="md:col-span-1 space-y-1.5">
-              <label className="text-xs font-semibold text-slate-600">Phút</label>
-              <input
-                type="number"
-                min={5}
-                max={240}
-                value={durationMinutes}
-                onChange={(e) => setDurationMinutes(Number(e.target.value))}
-                className="w-full px-2.5 py-2 rounded-lg border border-slate-300 text-sm font-mono-code tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
+              <div className="flex items-center justify-between gap-1">
+                <label className="text-xs font-semibold text-slate-600">Thời gian</label>
+              </div>
+              {durationMinutes <= 0 ? (
+                <div className="w-full px-2.5 py-2 rounded-lg border border-blue-200 bg-blue-50 text-xs font-semibold text-blue-800 text-center">
+                  ∞ Không giới hạn
+                </div>
+              ) : (
+                <input
+                  type="number"
+                  min={5}
+                  max={240}
+                  value={durationMinutes}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    setDurationMinutes(val);
+                    if (val > 0) setLastFiniteDuration(val);
+                  }}
+                  placeholder="Phút"
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-300 text-sm font-mono-code tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              )}
+              <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-[11px] text-slate-600 hover:text-slate-900">
+                <input
+                  type="checkbox"
+                  checked={durationMinutes <= 0}
+                  onChange={(e) => {
+                    if (e.target.checked) {
+                      if (durationMinutes > 0) setLastFiniteDuration(durationMinutes);
+                      setDurationMinutes(0);
+                    } else {
+                      setDurationMinutes(lastFiniteDuration > 0 ? lastFiniteDuration : 90);
+                    }
+                  }}
+                  className="w-3.5 h-3.5 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                />
+                <span>Vô hạn</span>
+              </label>
             </div>
             <div className="md:col-span-2 space-y-1.5">
               <label className="text-xs font-semibold text-slate-600">Mã đề</label>
@@ -2923,7 +2963,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                         <span aria-hidden="true">·</span>
                         <span className="inline-flex items-center gap-1">
                           <Clock className="w-3 h-3" />
-                          {ex.durationMinutes} phút
+                          {formatDurationLabel(ex.durationMinutes)}
                         </span>
                         <span aria-hidden="true">·</span>
                         <span>{formatExamStructureSummary(ex)}</span>
@@ -3045,7 +3085,9 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
           grade={grade}
           examFormat={examFormat}
           sourceCode={sourceCode}
-          durationMinutes={Number(durationMinutes) || 90}
+          durationMinutes={
+            Number(durationMinutes) <= 0 ? 0 : Number(durationMinutes) || 90
+          }
           questions={reindexQuestions(questions)}
           allowIncludeAnswers={true}
           initialIncludeAnswers={pdfModalConfig.includeAnswers}

@@ -113,6 +113,14 @@ export function getExamFormatLabel(_format: ExamFormat): string {
   return 'Form Tổng hợp';
 }
 
+export function formatDurationLabel(durationMinutes?: number): string {
+  const mins = Number(durationMinutes ?? 0);
+  if (!Number.isFinite(mins) || mins <= 0) {
+    return 'Không giới hạn';
+  }
+  return `${mins} phút`;
+}
+
 export function formatExamStructureSummary(exam: Partial<Exam>): string {
   const p1 = exam.part1Count || 0;
   const p2 = exam.part2Count || 0;

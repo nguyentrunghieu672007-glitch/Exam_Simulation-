@@ -12,7 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ExamFormat, ExamGrade, ExamQuestion } from '../types/exam';
-import { getGradeLabel, resolveExamFormat } from '../utils/examParser';
+import { formatDurationLabel, getGradeLabel, resolveExamFormat } from '../utils/examParser';
 import { MathText } from './MathText';
 
 interface ExamPdfPrintModalProps {
@@ -175,7 +175,7 @@ export const ExamPdfPrintModal: React.FC<ExamPdfPrintModalProps> = ({
                 MÔN: {subject.toUpperCase()}
               </div>
               <div style={{ fontSize: '11px', fontStyle: 'italic', marginTop: '2px', color: '#334155' }}>
-                Thời gian làm bài: {durationMinutes} phút · Tổng số câu: {sortedQuestions.length} câu
+                Thời gian làm bài: {formatDurationLabel(durationMinutes)} · Tổng số câu: {sortedQuestions.length} câu
                 {sourceCode ? ` · Mã đề: ${sourceCode}` : ''}
               </div>
             </div>

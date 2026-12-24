@@ -38,6 +38,7 @@ import {
 import type { Exam, ExamQuestion, TeacherAnswerAsset } from '../types/exam';
 import {
   buildExamSummaryCounts,
+  formatDurationLabel,
   getEffectiveQuestionTopic,
   getExamFormatLabel,
   getGradeLabel,
@@ -366,7 +367,7 @@ export const AdminExamDetailModal: React.FC<AdminExamDetailModalProps> = ({
               <span aria-hidden="true">·</span>
               <span className="inline-flex items-center gap-1">
                 <Clock className="w-3.5 h-3.5" />
-                {exam.durationMinutes} phút
+                {formatDurationLabel(exam.durationMinutes)}
               </span>
               {exam.status === 'draft' && (
                 <>
@@ -755,7 +756,7 @@ export const AdminExamDetailModal: React.FC<AdminExamDetailModalProps> = ({
                   <div className="space-y-1">
                     <dt className="text-slate-500">Thời gian làm bài</dt>
                     <dd className="font-semibold text-slate-900 tabular-nums">
-                      {exam.durationMinutes} phút
+                      {formatDurationLabel(exam.durationMinutes)}
                     </dd>
                   </div>
                   <div className="space-y-1">

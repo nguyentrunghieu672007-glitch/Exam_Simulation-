@@ -69,6 +69,7 @@ import type {
   WrongQuestionRecord,
 } from '../types/exam';
 import {
+  formatDurationLabel,
   formatExamStructureSummary,
   getExamFormatLabel,
   getGradeLabel,
@@ -777,7 +778,7 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                                       </span>
                                       <span aria-hidden="true">·</span>
                                       <span className="tabular-nums">
-                                        {asg.durationMinutes} phút
+                                        {formatDurationLabel(asg.durationMinutes)}
                                       </span>
                                       <span aria-hidden="true">·</span>
                                       <span className="font-medium text-slate-700">
@@ -1646,7 +1647,7 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                                     <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2 tabular-nums">
                                       <span className="text-blue-700 font-medium">{asg.subject}</span>
                                       <span aria-hidden="true">·</span>
-                                      <span>{asg.durationMinutes} phút</span>
+                                      <span>{formatDurationLabel(asg.durationMinutes)}</span>
                                       <span aria-hidden="true">·</span>
                                       <span className="font-medium text-slate-700">
                                         {getExamFormatLabel(resolveExamFormat(asg))}
@@ -1853,7 +1854,7 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                                       <span aria-hidden="true">·</span>
                                       <span>{getGradeLabel(ex.grade)}</span>
                                       <span aria-hidden="true">·</span>
-                                      <span>{ex.durationMinutes} phút</span>
+                                      <span>{formatDurationLabel(ex.durationMinutes)}</span>
                                       <span aria-hidden="true">·</span>
                                       <span className="font-medium text-slate-700">
                                         {getExamFormatLabel(resolveExamFormat(ex))}
