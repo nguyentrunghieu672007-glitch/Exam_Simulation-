@@ -568,6 +568,52 @@ export async function recordExamAttemptAndMistakes(params: {
   }
 }
 
+export async function recordAdminPracticeAttempt(params: {
+  uid: string;
+  exam: Exam;
+  answers: StudentAnswersMap;
+  grading: ExamGradingResult;
+  durationSeconds: number;
+}): Promise<void> {
+  const { uid, exam, answers, grading, durationSeconds } = params;
+  const attemptId = sanitizeId(`att_${Date.now()}`);
+  const attemptPath = `users/${uid}/attempts/${attemptId}`;
+
+  try {
+    const safeAnswersSummary = serializeAnswersSummary(answers);
+    const safeMaxScore = Math.max(1, Math.min(100, Number(grading.maxScore || 1)));
+    const safeScore = Math.max(0, Math.min(100, Number(grading.totalScore || 0)));
+
+    await setDoc(doc(db, 'users', uid, 'attempts', attemptId), {
+      ownerId: uid,
+      examId: sanitizeId(exam.id),
+      examTitle: exam.title.slice(0, 200),
+      subject: exam.subject.slice(0, 60),
+      score: safeScore,
+      maxScore: safeMaxScore,
+      part1Score: grading.part1Score,
+      part2Score: grading.part2Score,
+      part3Score: grading.part3Score,
+      correctCount: grading.correctCount,
+      totalCount: grading.totalCount,
+      durationSeconds: Math.max(0, Math.round(durationSeconds)),
+      answersSummary: safeAnswersSummary,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, attemptPath);
+  }
+}
+
+export async function deleteUserAttempt(uid: string, attemptId: string): Promise<void> {
+  const path = `users/${uid}/attempts/${attemptId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'attempts', attemptId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export async function fetchUserAttempts(uid: string): Promise<ExamAttemptRecord[]> {
   const path = `users/${uid}/attempts`;
   try {

@@ -12,6 +12,7 @@ import {
   KeyRound,
   LogIn,
   LogOut,
+  PauseCircle,
   Pencil,
   Play,
   Search,
@@ -34,12 +35,14 @@ import { auth, isUserAdmin, signInWithGoogle, signOutUser } from './firebase';
 import {
   claimPendingClassInvites,
   deleteExamDoc,
+  deleteUserAttempt,
   ensureUserProfile,
   fetchExamQuestions,
   fetchPersonalExams,
   fetchPublishedExams,
   fetchUserAttempts,
   fetchWrongQuestions,
+  recordAdminPracticeAttempt,
   recordExamAttemptAndMistakes,
   removeWrongQuestion,
   toggleWrongQuestionMastered,
@@ -47,8 +50,10 @@ import {
 import type {
   Exam,
   ExamAttemptRecord,
+  ExamDraftState,
   ExamGradingResult,
   ExamQuestion,
+  PausedExamSession,
   StudentAnswersMap,
   WrongQuestionRecord,
 } from './types/exam';
@@ -60,6 +65,14 @@ import {
   getSafePdfHref,
   resolveExamFormat,
 } from './utils/examParser';
+import {
+  getPausedSessionKey,
+  loadCachedDrillQuestions,
+  loadPausedExams,
+  removePausedExam,
+  savePausedExam,
+  toExamMetaFromPaused,
+} from './utils/pausedExams';
 
 type AppTab =
   | 'library'
@@ -69,6 +82,7 @@ type AppTab =
   | 'revision'
   | 'history'
   | 'mistakes'
+  | 'admin_history'
   | 'admin';
 
 function MainApp() {
@@ -80,6 +94,8 @@ function MainApp() {
   const [personalExams, setPersonalExams] = useState<Exam[]>([]);
   const [attempts, setAttempts] = useState<ExamAttemptRecord[]>([]);
   const [wrongQuestions, setWrongQuestions] = useState<WrongQuestionRecord[]>([]);
+  const [pausedSessions, setPausedSessions] = useState<PausedExamSession[]>([]);
+  const [resumingSessionId, setResumingSessionId] = useState<string | null>(null);
   const [loadingData, setLoadingData] = useState(false);
 
   const [subjectFilter, setSubjectFilter] = useState<string>('Tất cả');
@@ -90,6 +106,7 @@ function MainApp() {
     exam: Exam;
     questions: ExamQuestion[];
     instantCheckMode?: boolean;
+    initialDraft?: ExamDraftState | null;
   } | null>(null);
   const [editingExam, setEditingExam] = useState<{
     exam: Exam;
@@ -125,7 +142,14 @@ function MainApp() {
       setUser(currentUser);
       setAuthReady(true);
       if (!isUserAdmin(currentUser)) {
-        setActiveTab((prev) => (prev === 'admin' || prev === 'mistakes' ? 'library' : prev));
+        setActiveTab((prev) =>
+          prev === 'admin' || prev === 'mistakes' || prev === 'admin_history'
+            ? 'library'
+            : prev,
+        );
+        setPausedSessions([]);
+      } else if (currentUser) {
+        setPausedSessions(loadPausedExams(currentUser.uid));
       }
       if (currentUser) {
         try {
@@ -144,6 +168,7 @@ function MainApp() {
         setPersonalExams([]);
         setAttempts([]);
         setWrongQuestions([]);
+        setPausedSessions([]);
       }
     });
     return unsubscribe;
@@ -206,11 +231,109 @@ function MainApp() {
         showToast('Đề thi này chưa có câu hỏi nào.');
         return;
       }
-      setActiveExamSession({ exam, questions });
+      const sessionKey = getPausedSessionKey(exam, false);
+      const savedDraft = isUserAdmin(user)
+        ? pausedSessions.find((s) => s.sessionKey === sessionKey) || null
+        : null;
+      setActiveExamSession({
+        exam,
+        questions,
+        instantCheckMode: false,
+        initialDraft: savedDraft || null,
+      });
+      if (savedDraft) {
+        showToast(`Đã tiếp tục bài làm "${exam.title}" từ vị trí bạn đã tạm dừng.`);
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Không thể tải đề thi.');
     } finally {
       setLoadingExamId(null);
+    }
+  };
+
+  const handlePauseExam = (snapshot: ExamDraftState) => {
+    if (!activeExamSession || !user || !isUserAdmin(user)) {
+      setActiveExamSession(null);
+      return;
+    }
+    const { exam, questions, instantCheckMode } = activeExamSession;
+    const nextList = savePausedExam(
+      user.uid,
+      exam,
+      questions,
+      snapshot,
+      Boolean(instantCheckMode),
+    );
+    setPausedSessions(nextList);
+    setActiveExamSession(null);
+    showToast(
+      `Đã lưu tạm bài "${exam.title}" (${snapshot.answeredCount}/${questions.length} câu). Bạn có thể mở lại trong mục Lịch sử làm bài.`,
+    );
+  };
+
+  const handleResumePausedSession = async (session: PausedExamSession) => {
+    if (!user || !isUserAdmin(user)) return;
+    setResumingSessionId(session.sessionKey);
+    try {
+      const matchedInLibrary = !session.classId
+        ? allExams.find((e) => e.id === session.examId)
+        : undefined;
+      const examMeta: Exam = matchedInLibrary || toExamMetaFromPaused(session);
+
+      let questions: ExamQuestion[] = [];
+      if (
+        examMeta.isSample &&
+        (examMeta.id.startsWith('drill_') || examMeta.id.startsWith('topic_drill_'))
+      ) {
+        questions = loadCachedDrillQuestions(user.uid, session.sessionKey) || [];
+      } else if (examMeta.isSample && matchedInLibrary?.questions) {
+        questions = matchedInLibrary.questions;
+      } else {
+        questions = await fetchExamQuestions(examMeta, user.uid);
+      }
+
+      if (questions.length === 0) {
+        showToast('Không thể tìm thấy câu hỏi của bài tạm dừng này (đề có thể đã bị xóa).');
+        return;
+      }
+
+      setActiveExamSession({
+        exam: examMeta,
+        questions,
+        instantCheckMode: session.instantCheckMode,
+        initialDraft: {
+          answers: session.answers || {},
+          revealedIds: session.revealedIds || {},
+          flaggedIds: session.flaggedIds || [],
+          activeIndex: session.activeIndex || 0,
+          viewMode: session.viewMode || 'single',
+          secondsLeft: session.secondsLeft || 0,
+          elapsedSeconds: session.elapsedSeconds || 0,
+          answeredCount: session.answeredCount || 0,
+        },
+      });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể mở lại bài làm tạm dừng.');
+    } finally {
+      setResumingSessionId(null);
+    }
+  };
+
+  const handleDeletePausedSession = (sessionKey: string) => {
+    if (!user) return;
+    const nextList = removePausedExam(user.uid, sessionKey);
+    setPausedSessions(nextList);
+    showToast('Đã xóa bản lưu tạm.');
+  };
+
+  const handleDeleteAttempt = async (attempt: ExamAttemptRecord) => {
+    if (!user) return;
+    try {
+      await deleteUserAttempt(user.uid, attempt.id);
+      setAttempts((prev) => prev.filter((a) => a.id !== attempt.id));
+      showToast('Đã xóa lượt làm bài khỏi lịch sử.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể xóa lượt làm bài.');
     }
   };
 
@@ -258,8 +381,32 @@ function MainApp() {
     durationSeconds: number,
   ) => {
     if (!activeExamSession) return;
-    if (activeExamSession.instantCheckMode) return;
-    const { exam, questions } = activeExamSession;
+    const { exam, questions, instantCheckMode } = activeExamSession;
+
+    // Clear any paused draft for this completed session
+    if (user && isUserAdmin(user)) {
+      const sessionKey = getPausedSessionKey(exam, Boolean(instantCheckMode));
+      setPausedSessions(removePausedExam(user.uid, sessionKey));
+    }
+
+    if (instantCheckMode) {
+      // Admin instant-check mode: save into Admin's own personal History only (do not touch student classroom submissions)
+      if (user && isUserAdmin(user)) {
+        try {
+          await recordAdminPracticeAttempt({
+            uid: user.uid,
+            exam,
+            answers,
+            grading,
+            durationSeconds,
+          });
+          await loadUserWorkspaceData(user);
+        } catch (err) {
+          console.error('Failed to record admin practice attempt:', err);
+        }
+      }
+      return;
+    }
 
     if (user) {
       try {
@@ -438,6 +585,9 @@ function MainApp() {
     setActiveExamSession({ exam: drillExam, questions });
   };
 
+  const isRealAdmin = isUserAdmin(user);
+  const adminFlag = isRealAdmin && viewAsRole === 'admin';
+
   if (activeExamSession) {
     return (
       <ExamRoom
@@ -446,12 +596,12 @@ function MainApp() {
         onExit={() => setActiveExamSession(null)}
         onComplete={handleExamCompleted}
         instantCheckMode={Boolean(activeExamSession.instantCheckMode)}
+        canPauseAndResume={isRealAdmin}
+        initialDraft={activeExamSession.initialDraft || null}
+        onPause={isRealAdmin ? handlePauseExam : undefined}
       />
     );
   }
-
-  const isRealAdmin = isUserAdmin(user);
-  const adminFlag = isRealAdmin && viewAsRole === 'admin';
 
   const handleSwitchViewRole = (nextRole: 'admin' | 'student') => {
     if (!isRealAdmin || nextRole === viewAsRole) return;
@@ -463,7 +613,12 @@ function MainApp() {
     }
     if (nextRole === 'student') {
       setActiveTab((prev) =>
-        prev === 'admin' || prev === 'mistakes' || prev === 'questions' ? 'library' : prev,
+        prev === 'admin' ||
+        prev === 'mistakes' ||
+        prev === 'questions' ||
+        prev === 'admin_history'
+          ? 'library'
+          : prev,
       );
       showToast('Đã chuyển sang chế độ Học sinh. Bạn có thể tự do quay lại chế độ Admin bất kỳ lúc nào.');
     } else {
@@ -489,6 +644,7 @@ function MainApp() {
     ...(adminFlag
       ? ([
           { id: 'mistakes', label: 'Câu sai học sinh' },
+          { id: 'admin_history', label: 'Lịch sử làm bài' },
           { id: 'admin', label: 'Quản trị đề' },
         ] as const)
       : []),
@@ -721,10 +877,47 @@ function MainApp() {
               <div className="bg-white border border-slate-200 rounded-xl p-4">
                 <div className="text-xs text-slate-500">Cấu trúc đề hỗ trợ</div>
                 <div className="text-sm font-semibold text-slate-900 mt-2">
-                  THPT 2025 · Full TN · Full TL · Hỗn hợp
+                  Form Tổng hợp (4 dạng câu)
                 </div>
               </div>
             </section>
+
+            {/* Quick Resume Strip for Admin */}
+            {adminFlag && pausedSessions.length > 0 && (
+              <section className="bg-amber-50/70 border border-amber-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <PauseCircle className="w-5 h-5 text-amber-700 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-sm font-display font-bold text-slate-900 truncate">
+                      Bạn đang tạm dừng {pausedSessions.length} bài thi
+                    </div>
+                    <div className="text-xs text-slate-600 truncate">
+                      Gần nhất: <strong>{pausedSessions[0].examTitle}</strong> ({pausedSessions[0].answeredCount}/{pausedSessions[0].totalQuestions} câu)
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={resumingSessionId === pausedSessions[0].sessionKey}
+                    onClick={() => handleResumePausedSession(pausedSessions[0])}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700 disabled:opacity-50 transition-colors whitespace-nowrap"
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    {resumingSessionId === pausedSessions[0].sessionKey
+                      ? 'Đang mở...'
+                      : 'Tiếp tục làm'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('admin_history')}
+                    className="px-3 py-2 rounded-lg border border-amber-300 bg-white text-xs font-semibold text-amber-900 hover:bg-amber-50 transition-colors whitespace-nowrap"
+                  >
+                    Xem tất cả
+                  </button>
+                </div>
+              </section>
+            )}
 
             {/* Filter & Search Bar */}
             <section className="space-y-4">
@@ -915,17 +1108,34 @@ function MainApp() {
                                 Tải PDF
                               </a>
                             )}
-                            <button
-                              type="button"
-                              disabled={loadingExamId === exam.id}
-                              onClick={() => handleStartExam(exam)}
-                              className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-slate-900 text-white text-xs sm:text-sm font-semibold hover:bg-blue-700 disabled:opacity-50 transition-colors"
-                            >
-                              <span>
-                                {loadingExamId === exam.id ? 'Đang mở đề...' : 'Vào phòng thi'}
-                              </span>
-                              <ArrowRight className="w-4 h-4" />
-                            </button>
+                            {(() => {
+                              const pausedMatch = adminFlag
+                                ? pausedSessions.find(
+                                    (s) => s.sessionKey === getPausedSessionKey(exam, false),
+                                  )
+                                : undefined;
+                              return (
+                                <button
+                                  type="button"
+                                  disabled={loadingExamId === exam.id}
+                                  onClick={() => handleStartExam(exam)}
+                                  className={`flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-white text-xs sm:text-sm font-semibold disabled:opacity-50 transition-colors ${
+                                    pausedMatch
+                                      ? 'bg-amber-600 hover:bg-amber-700'
+                                      : 'bg-slate-900 hover:bg-blue-700'
+                                  }`}
+                                >
+                                  <span>
+                                    {loadingExamId === exam.id
+                                      ? 'Đang mở đề...'
+                                      : pausedMatch
+                                        ? `Tiếp tục (${pausedMatch.answeredCount}/${pausedMatch.totalQuestions})`
+                                        : 'Vào phòng thi'}
+                                  </span>
+                                  <ArrowRight className="w-4 h-4" />
+                                </button>
+                              );
+                            })()}
                           </div>
                         </div>
                       </article>
@@ -991,9 +1201,21 @@ function MainApp() {
             availableExams={allExams}
             onRequestSignIn={handleSignIn}
             onStartAssignedExam={(assignedExam) => handleStartExam(assignedExam)}
-            onStartAdminPractice={(exam, questions) =>
-              setActiveExamSession({ exam, questions, instantCheckMode: true })
-            }
+            onStartAdminPractice={(exam, questions) => {
+              const sessionKey = getPausedSessionKey(exam, true);
+              const savedDraft = isUserAdmin(user)
+                ? pausedSessions.find((s) => s.sessionKey === sessionKey) || null
+                : null;
+              setActiveExamSession({
+                exam,
+                questions,
+                instantCheckMode: true,
+                initialDraft: savedDraft || null,
+              });
+              if (savedDraft) {
+                showToast(`Đã tiếp tục bài "${exam.title}" (chữa từng câu) từ vị trí bạn đã dừng.`);
+              }
+            }}
             onNotify={showToast}
           />
         )}
@@ -1024,6 +1246,20 @@ function MainApp() {
         )}
 
         {activeTab === 'history' && !adminFlag && <HistoryView attempts={attempts} />}
+
+        {activeTab === 'admin_history' && adminFlag && (
+          <HistoryView
+            attempts={attempts}
+            isAdminView
+            title="Lịch sử làm bài của Admin"
+            subtitle="Theo dõi các bài thi bạn đang tạm dừng để tiếp tục làm sau và danh sách các đề bạn đã nộp bài hoàn tất (tách biệt với thống kê bài nộp của học sinh)."
+            pausedSessions={pausedSessions}
+            resumingSessionId={resumingSessionId}
+            onResumePaused={handleResumePausedSession}
+            onDeletePaused={handleDeletePausedSession}
+            onDeleteAttempt={user ? handleDeleteAttempt : undefined}
+          />
+        )}
 
         {activeTab === 'mistakes' && adminFlag && user && (
           <AdminMistakesView

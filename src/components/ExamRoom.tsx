@@ -21,6 +21,7 @@ import {
   Minus,
   PanelRightClose,
   PanelRightOpen,
+  PauseCircle,
   Play,
   Plus,
   Printer,
@@ -30,6 +31,7 @@ import {
 } from 'lucide-react';
 import type {
   Exam,
+  ExamDraftState,
   ExamGradingResult,
   ExamQuestion,
   StudentAnswersMap,
@@ -57,6 +59,9 @@ interface ExamRoomProps {
     durationSeconds: number,
   ) => void;
   instantCheckMode?: boolean;
+  canPauseAndResume?: boolean;
+  initialDraft?: ExamDraftState | null;
+  onPause?: (snapshot: ExamDraftState) => void;
 }
 
 export const ExamRoom: React.FC<ExamRoomProps> = ({
@@ -65,10 +70,14 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
   onExit,
   onComplete,
   instantCheckMode = false,
+  canPauseAndResume = false,
+  initialDraft = null,
+  onPause,
 }) => {
   const storageKey = `exam_draft_${exam.id}`;
 
   const [answers, setAnswers] = useState<StudentAnswersMap>(() => {
+    if (initialDraft?.answers) return initialDraft.answers;
     if (instantCheckMode) return {};
     try {
       const saved = localStorage.getItem(storageKey);
@@ -77,17 +86,35 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
       return {};
     }
   });
-  const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
-  const [flaggedIds, setFlaggedIds] = useState<string[]>([]);
-  const [activeIndex, setActiveIndex] = useState(0);
-  const [viewMode, setViewMode] = useState<'single' | 'all'>('single');
+  const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>(
+    () => initialDraft?.revealedIds || {},
+  );
+  const [flaggedIds, setFlaggedIds] = useState<string[]>(
+    () => initialDraft?.flaggedIds || [],
+  );
+  const [activeIndex, setActiveIndex] = useState(() => {
+    const idx = initialDraft?.activeIndex ?? 0;
+    if (!Number.isFinite(idx) || idx < 0) return 0;
+    return Math.min(idx, Math.max(0, questions.length - 1));
+  });
+  const [viewMode, setViewMode] = useState<'single' | 'all'>(
+    () => initialDraft?.viewMode || 'single',
+  );
   const isUnlimitedTime =
     instantCheckMode || !exam.durationMinutes || exam.durationMinutes <= 0;
-  const [secondsLeft, setSecondsLeft] = useState(
-    isUnlimitedTime ? 0 : exam.durationMinutes * 60,
-  );
+  const [secondsLeft, setSecondsLeft] = useState(() => {
+    if (isUnlimitedTime) return 0;
+    if (initialDraft && typeof initialDraft.secondsLeft === 'number' && initialDraft.secondsLeft > 0) {
+      return Math.min(exam.durationMinutes * 60, Math.round(initialDraft.secondsLeft));
+    }
+    return exam.durationMinutes * 60;
+  });
   const startedAtRef = React.useRef<number | null>(
-    instantCheckMode || questions.length === 0 ? Date.now() : null,
+    initialDraft
+      ? Date.now() - Math.max(0, initialDraft.elapsedSeconds || 0) * 1000
+      : instantCheckMode || questions.length === 0
+        ? Date.now()
+        : null,
   );
   const [submittedResult, setSubmittedResult] = useState<ExamGradingResult | null>(null);
   const [reviewFilter, setReviewFilter] = useState<'all' | 'wrong' | 'correct'>('all');
@@ -99,7 +126,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
   const canShowScore = instantCheckMode || exam.showScoreToStudent !== false;
   const canShowExplanation = instantCheckMode || exam.showExplanationToStudent !== false;
   const [hasStarted, setHasStarted] = useState<boolean>(
-    () => instantCheckMode || questions.length === 0,
+    () => Boolean(initialDraft) || instantCheckMode || questions.length === 0,
   );
   const [showPdfPrintModal, setShowPdfPrintModal] = useState(false);
   const [navWidth, setNavWidth] = useState<number>(() => {
@@ -286,6 +313,31 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
       // Ignore
     }
     onComplete(answers, result, elapsed);
+  };
+
+  const handlePauseExam = () => {
+    if (!onPause) return;
+    const elapsedSeconds = isUnlimitedTime
+      ? Math.max(
+          0,
+          startedAtRef.current ? Math.round((Date.now() - startedAtRef.current) / 1000) : 0,
+        )
+      : Math.max(0, totalSeconds - secondsLeft);
+    try {
+      localStorage.removeItem(storageKey);
+    } catch {
+      // Ignore storage errors
+    }
+    onPause({
+      answers,
+      revealedIds,
+      flaggedIds,
+      activeIndex,
+      viewMode,
+      secondsLeft,
+      elapsedSeconds,
+      answeredCount,
+    });
   };
 
   const setMcqAnswer = (questionId: string, optionKey: 'A' | 'B' | 'C' | 'D') => {
@@ -1047,9 +1099,19 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
-              onClick={() =>
-                submittedResult || instantCheckMode ? onExit() : setShowExitConfirm(true)
-              }
+              onClick={() => {
+                if (submittedResult) {
+                  onExit();
+                  return;
+                }
+                const hasProgress =
+                  answeredCount > 0 || Object.keys(revealedIds).length > 0;
+                if (instantCheckMode && !hasProgress) {
+                  onExit();
+                  return;
+                }
+                setShowExitConfirm(true);
+              }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
@@ -1126,6 +1188,19 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                     <LayoutGrid className="w-4 h-4" />
                     Câu hỏi
                   </button>
+
+                  {canPauseAndResume && onPause && (
+                    <button
+                      type="button"
+                      onClick={handlePauseExam}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-xs sm:text-sm font-semibold hover:bg-amber-100 transition-colors whitespace-nowrap shrink-0"
+                      title="Tạm dừng và lưu tiến độ để về sau làm tiếp"
+                    >
+                      <PauseCircle className="w-4 h-4 text-amber-700" />
+                      <span className="hidden sm:inline">Dừng &amp; lưu</span>
+                      <span className="sm:hidden">Dừng</span>
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -1838,12 +1913,14 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
         <div className="fixed inset-0 z-50 bg-slate-900/50 p-4 flex items-center justify-center">
           <div className="max-w-md w-full bg-white rounded-xl border border-slate-200 p-6 space-y-4">
             <h3 className="text-lg font-display font-bold text-slate-900">
-              Rời phòng thi?
+              {canPauseAndResume && onPause ? 'Tạm dừng hay thoát phòng thi?' : 'Rời phòng thi?'}
             </h3>
             <p className="text-sm text-slate-600 leading-relaxed">
-              Đáp án nháp của bạn đã được lưu tạm trên trình duyệt, nhưng đồng hồ thi sẽ dừng lại. Bạn có chắc muốn quay về danh sách đề?
+              {canPauseAndResume && onPause
+                ? 'Bạn có thể lưu tạm toàn bộ đáp án, câu đã chữa và thời gian còn lại để về sau mở lại tiếp tục từ đúng vị trí này.'
+                : 'Đáp án nháp của bạn đã được lưu tạm trên trình duyệt, nhưng đồng hồ thi sẽ dừng lại. Bạn có chắc muốn quay về danh sách đề?'}
             </p>
-            <div className="flex items-center justify-end gap-3 pt-2">
+            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2">
               <button
                 type="button"
                 onClick={() => setShowExitConfirm(false)}
@@ -1856,8 +1933,18 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                 onClick={onExit}
                 className="px-4 py-2 rounded-lg bg-slate-900 text-white text-sm font-semibold hover:bg-slate-800"
               >
-                Thoát phòng thi
+                {canPauseAndResume && onPause ? 'Thoát không lưu' : 'Thoát phòng thi'}
               </button>
+              {canPauseAndResume && onPause && (
+                <button
+                  type="button"
+                  onClick={handlePauseExam}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700"
+                >
+                  <PauseCircle className="w-4 h-4" />
+                  Lưu tạm &amp; rời đi
+                </button>
+              )}
             </div>
           </div>
         </div>

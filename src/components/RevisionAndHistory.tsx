@@ -5,10 +5,12 @@ import {
   Clock,
   Eye,
   History,
+  PauseCircle,
+  Play,
   RotateCcw,
   Trash2,
 } from 'lucide-react';
-import type { ExamAttemptRecord, WrongQuestionRecord } from '../types/exam';
+import type { ExamAttemptRecord, PausedExamSession, WrongQuestionRecord } from '../types/exam';
 import { MathText } from './MathText';
 import { ScoreProgressChart } from './ScoreProgressChart';
 
@@ -302,9 +304,39 @@ export const RevisionBankView: React.FC<RevisionBankProps> = ({
 
 interface HistoryViewProps {
   attempts: ExamAttemptRecord[];
+  title?: string;
+  subtitle?: string;
+  isAdminView?: boolean;
+  pausedSessions?: PausedExamSession[];
+  resumingSessionId?: string | null;
+  onResumePaused?: (session: PausedExamSession) => void;
+  onDeletePaused?: (sessionKey: string) => void;
+  onDeleteAttempt?: (attempt: ExamAttemptRecord) => void;
 }
 
-export const HistoryView: React.FC<HistoryViewProps> = ({ attempts }) => {
+export const HistoryView: React.FC<HistoryViewProps> = ({
+  attempts,
+  title,
+  subtitle,
+  isAdminView = false,
+  pausedSessions = [],
+  resumingSessionId = null,
+  onResumePaused,
+  onDeletePaused,
+  onDeleteAttempt,
+}) => {
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const filteredAttempts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return attempts;
+    return attempts.filter(
+      (a) =>
+        a.examTitle.toLowerCase().includes(q) || a.subject.toLowerCase().includes(q),
+    );
+  }, [attempts, searchQuery]);
+
   const avgScore = useMemo(() => {
     if (attempts.length === 0) return 0;
     const sum = attempts.reduce((acc, a) => acc + (a.score / (a.maxScore || 10)) * 10, 0);
@@ -317,6 +349,15 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ attempts }) => {
     return `${m}p ${String(s).padStart(2, '0')}s`;
   };
 
+  const formatCountdownShort = (sec: number) => {
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    const mm = String(m).padStart(2, '0');
+    const ss = String(s).padStart(2, '0');
+    return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+  };
+
   const formatDate = (val: ExamAttemptRecord['createdAt']) => {
     if (!val) return 'Vừa xong';
     if (val instanceof Date) return val.toLocaleDateString('vi-VN');
@@ -324,6 +365,16 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ attempts }) => {
       return new Date(val.seconds * 1000).toLocaleDateString('vi-VN');
     }
     return 'Vừa xong';
+  };
+
+  const formatPausedAt = (ts: number) => {
+    if (!ts) return '';
+    return new Date(ts).toLocaleString('vi-VN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      day: '2-digit',
+      month: '2-digit',
+    });
   };
 
   const progressPoints = useMemo(() => {
@@ -343,13 +394,142 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ attempts }) => {
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      {(title || subtitle) && (
+        <section className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h2 className="text-2xl font-display font-bold text-slate-900">
+              {title || 'Lịch sử làm bài'}
+            </h2>
+            {subtitle && (
+              <p className="text-sm text-slate-600 max-w-3xl leading-relaxed">
+                {subtitle}
+              </p>
+            )}
+          </div>
+          {isAdminView && pausedSessions.length > 0 && (
+            <div className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-3.5 py-2 rounded-lg whitespace-nowrap shrink-0">
+              Đang tạm dừng {pausedSessions.length} bài
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Paused / Resumable Exams Section */}
+      {pausedSessions.length > 0 && (
+        <section className="bg-amber-50/60 border border-amber-200 rounded-xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <PauseCircle className="w-5 h-5 text-amber-700 shrink-0" />
+              <h3 className="text-base font-display font-bold text-slate-900">
+                Bài làm đang tạm dừng ({pausedSessions.length})
+              </h3>
+            </div>
+            <span className="text-xs text-slate-600">
+              Bấm &quot;Tiếp tục làm&quot; để quay lại đúng câu và đáp án bạn đã lưu.
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {pausedSessions.map((session) => {
+              const isUnlimited =
+                session.instantCheckMode || !session.durationMinutes || session.durationMinutes <= 0;
+              return (
+                <article
+                  key={session.sessionKey}
+                  className="bg-white border border-amber-200/80 rounded-xl p-4 flex flex-col justify-between gap-3"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                      <span className="font-semibold text-blue-700">{session.subject}</span>
+                      <span aria-hidden="true">·</span>
+                      <span
+                        className={
+                          session.instantCheckMode
+                            ? 'font-semibold text-emerald-700'
+                            : 'font-medium text-slate-700'
+                        }
+                      >
+                        {session.instantCheckMode ? 'Chữa từng câu' : 'Làm bài đầy đủ'}
+                      </span>
+                      {session.classId && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-slate-600">Đề lớp học</span>
+                        </>
+                      )}
+                    </div>
+                    <h4 className="text-sm sm:text-base font-display font-bold text-slate-900 line-clamp-2">
+                      {session.examTitle}
+                    </h4>
+                    <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 tabular-nums">
+                      <span>
+                        Đã làm: <strong className="text-slate-900">{session.answeredCount}/{session.totalQuestions}</strong> câu
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="w-3.5 h-3.5 text-slate-400" />
+                        {isUnlimited
+                          ? '∞ Không giới hạn'
+                          : `Còn ${formatCountdownShort(session.secondsLeft)}`}
+                      </span>
+                      {session.pausedAt > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-slate-500">
+                            Lưu lúc {formatPausedAt(session.pausedAt)}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+                    {onResumePaused && (
+                      <button
+                        type="button"
+                        disabled={resumingSessionId === session.sessionKey}
+                        onClick={() => onResumePaused(session)}
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-50 transition-colors"
+                      >
+                        <Play className="w-3.5 h-3.5" />
+                        {resumingSessionId === session.sessionKey
+                          ? 'Đang mở lại...'
+                          : 'Tiếp tục làm bài'}
+                      </button>
+                    )}
+                    {onDeletePaused && (
+                      <button
+                        type="button"
+                        onClick={() => onDeletePaused(session.sessionKey)}
+                        className="inline-flex items-center justify-center p-2 rounded-lg border border-slate-200 text-slate-500 hover:text-red-600 hover:border-red-200 hover:bg-red-50 transition-colors"
+                        title="Xóa bản lưu tạm này"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      <div className={`grid grid-cols-1 ${isAdminView ? 'sm:grid-cols-4' : 'sm:grid-cols-3'} gap-4`}>
         <div className="bg-white border border-slate-200 rounded-xl p-5">
           <div className="text-xs text-slate-500">Tổng số lượt làm đề</div>
           <div className="text-2xl font-display font-bold text-slate-900 tabular-nums mt-1">
             {attempts.length}
           </div>
         </div>
+        {isAdminView && (
+          <div className="bg-white border border-slate-200 rounded-xl p-5">
+            <div className="text-xs text-slate-500">Đang tạm dừng</div>
+            <div className="text-2xl font-display font-bold text-amber-700 tabular-nums mt-1">
+              {pausedSessions.length}
+            </div>
+          </div>
+        )}
         <div className="bg-white border border-slate-200 rounded-xl p-5">
           <div className="text-xs text-slate-500">Điểm trung bình (quy đổi hệ 10)</div>
           <div className="text-2xl font-display font-bold text-blue-700 tabular-nums mt-1">
@@ -376,14 +556,30 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ attempts }) => {
         <div className="bg-white border border-slate-200 rounded-xl p-12 text-center space-y-3">
           <History className="w-8 h-8 text-slate-400 mx-auto" />
           <div className="text-base font-display font-bold text-slate-900">
-            Chưa có lịch sử làm bài
+            Chưa có lịch sử làm bài đã hoàn thành
           </div>
           <p className="text-sm text-slate-500 max-w-md mx-auto">
-            Kết quả các lần làm bài thi thử sẽ được lưu tại đây theo từng phần ABCD, Đúng/Sai và Trả lời ngắn.
+            {isAdminView
+              ? 'Các đề thi bạn tự làm và bấm Nộp bài sẽ được lưu tại đây (không ảnh hưởng thống kê bài làm của học sinh).'
+              : 'Kết quả các lần làm bài thi thử sẽ được lưu tại đây theo từng phần ABCD, Đúng/Sai và Trả lời ngắn.'}
           </p>
         </div>
       ) : (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          {attempts.length > 3 && (
+            <div className="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-sm font-display font-bold text-slate-900">
+                Danh sách lượt đã nộp ({filteredAttempts.length})
+              </div>
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Tìm theo tên đề hoặc môn..."
+                className="w-full sm:w-64 px-3 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </div>
+          )}
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
@@ -396,10 +592,11 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ attempts }) => {
                   <th className="py-3.5 px-4 text-right">Phần III</th>
                   <th className="py-3.5 px-4 text-right">Thời gian</th>
                   <th className="py-3.5 px-4 text-right">Ngày làm</th>
+                  {onDeleteAttempt && <th className="py-3.5 px-3 text-right">Xóa</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
-                {attempts.map((a) => (
+                {filteredAttempts.map((a) => (
                   <tr key={a.id} className="hover:bg-slate-50/70">
                     <td className="py-3.5 px-4 font-medium text-slate-900 max-w-[280px] truncate">
                       {a.examTitle}
@@ -426,6 +623,40 @@ export const HistoryView: React.FC<HistoryViewProps> = ({ attempts }) => {
                     <td className="py-3.5 px-4 text-right text-slate-500 tabular-nums">
                       {formatDate(a.createdAt)}
                     </td>
+                    {onDeleteAttempt && (
+                      <td className="py-3.5 px-3 text-right whitespace-nowrap">
+                        {confirmDeleteId === a.id ? (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onDeleteAttempt(a);
+                                setConfirmDeleteId(null);
+                              }}
+                              className="px-2 py-1 rounded bg-red-600 text-white text-[11px] font-semibold hover:bg-red-700"
+                            >
+                              Xóa
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="px-2 py-1 rounded border border-slate-200 text-slate-600 text-[11px] hover:bg-slate-100"
+                            >
+                              Hủy
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(a.id)}
+                            className="p-1.5 rounded text-slate-400 hover:text-red-600 hover:bg-red-50"
+                            title="Xóa lượt làm bài này"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

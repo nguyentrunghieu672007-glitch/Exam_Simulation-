@@ -237,6 +237,37 @@ export interface ExamAttemptRecord {
   createdAt?: { seconds: number; nanoseconds: number } | Date | null;
 }
 
+export interface ExamDraftState {
+  answers: StudentAnswersMap;
+  revealedIds: Record<string, boolean>;
+  flaggedIds: string[];
+  activeIndex: number;
+  viewMode: 'single' | 'all';
+  secondsLeft: number;
+  elapsedSeconds: number;
+  answeredCount: number;
+}
+
+export interface PausedExamSession extends ExamDraftState {
+  sessionKey: string;
+  examId: string;
+  examTitle: string;
+  subject: string;
+  grade: ExamGrade;
+  examFormat?: ExamFormat;
+  durationMinutes: number;
+  totalQuestions: number;
+  instantCheckMode: boolean;
+  isPersonal?: boolean;
+  isSample?: boolean;
+  classId?: string;
+  assignmentId?: string;
+  sourceCode?: string;
+  showScoreToStudent?: boolean;
+  showExplanationToStudent?: boolean;
+  pausedAt: number;
+}
+
 export interface WrongQuestionRecord {
   id: string;
   ownerId: string;
