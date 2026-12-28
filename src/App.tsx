@@ -824,7 +824,7 @@ function MainApp() {
             <div className="flex items-center gap-2.5 text-xs sm:text-sm text-emerald-950">
               <GraduationCap className="w-4 h-4 text-emerald-700 shrink-0" />
               <span>
-                Bạn đang truy cập ở <strong>chế độ Học sinh</strong> (mọi lớp học và đề thi đã xuất bản đều mở để trải nghiệm và làm bài thử).
+                Bạn đang truy cập ở <strong>chế độ Học sinh</strong> (đề thi không hiển thị ở Kho đề thi; học sinh chỉ làm đề bên trong Lớp học).
               </span>
             </div>
             <button
@@ -866,32 +866,46 @@ function MainApp() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => handleStartExam(SAMPLE_EXAMS[0])}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-blue-700 text-white text-sm font-semibold hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Play className="w-4 h-4" />
-                    Thi thử đề Toán 2026
-                  </button>
                   {adminFlag ? (
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('admin')}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-slate-200 bg-white text-sm font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
-                    >
-                      <FilePlus2 className="w-4 h-4 text-blue-700" />
-                      Soạn đề LaTeX &amp; Quản trị
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleStartExam(SAMPLE_EXAMS[0])}
+                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-blue-700 text-white text-sm font-semibold hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <Play className="w-4 h-4" />
+                        Thi thử đề Toán 2026
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('admin')}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-slate-200 bg-white text-sm font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <FilePlus2 className="w-4 h-4 text-blue-700" />
+                        Soạn đề LaTeX &amp; Quản trị
+                      </button>
+                    </>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('classes')}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-slate-200 bg-white text-sm font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
-                    >
-                      <Users className="w-4 h-4 text-blue-700" />
-                      Vào lớp học của bạn
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('classes')}
+                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-blue-700 text-white text-sm font-semibold hover:bg-blue-800 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <Users className="w-4 h-4" />
+                        Vào lớp học của bạn
+                      </button>
+                      {!user && (
+                        <button
+                          type="button"
+                          onClick={handleSignIn}
+                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg border border-slate-200 bg-white text-sm font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                        >
+                          <LogIn className="w-4 h-4 text-blue-700" />
+                          Đăng nhập học sinh
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
               </div>
@@ -906,14 +920,16 @@ function MainApp() {
               </div>
             </section>
 
-            {/* Full-Width 4-Column Summary KPI Strip */}
-            <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="bg-white border border-slate-200 rounded-xl p-4">
-                <div className="text-xs text-slate-500">Tổng số đề thi</div>
-                <div className="text-2xl font-display font-bold text-slate-900 tabular-nums mt-1">
-                  {allExams.length}
+            {/* Summary KPI Strip */}
+            <section className={`grid grid-cols-2 ${adminFlag ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-4`}>
+              {adminFlag && (
+                <div className="bg-white border border-slate-200 rounded-xl p-4">
+                  <div className="text-xs text-slate-500">Tổng số đề thi</div>
+                  <div className="text-2xl font-display font-bold text-slate-900 tabular-nums mt-1">
+                    {allExams.length}
+                  </div>
                 </div>
-              </div>
+              )}
               <div className="bg-white border border-slate-200 rounded-xl p-4">
                 <div className="text-xs text-slate-500">Đề đã hoàn thành</div>
                 <div className="text-2xl font-display font-bold text-slate-900 tabular-nums mt-1">
@@ -926,7 +942,7 @@ function MainApp() {
                   {wrongQuestions.filter((w) => !w.mastered).length}
                 </div>
               </div>
-              <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <div className="bg-white border border-slate-200 rounded-xl p-4 col-span-2 lg:col-span-1">
                 <div className="text-xs text-slate-500">Cấu trúc đề hỗ trợ</div>
                 <div className="text-sm font-semibold text-slate-900 mt-2">
                   Form Tổng hợp (4 dạng câu)
@@ -971,7 +987,33 @@ function MainApp() {
               </section>
             )}
 
-            {/* Filter & Search Bar */}
+            {!adminFlag ? (
+              <section className="bg-white border border-slate-200 rounded-xl p-10 sm:p-14 text-center space-y-4">
+                <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center mx-auto">
+                  <Users className="w-6 h-6" />
+                </div>
+                <div className="space-y-1.5">
+                  <h2 className="text-xl font-display font-bold text-slate-900">
+                    Đề thi chỉ mở bên trong Lớp học
+                  </h2>
+                  <p className="text-sm text-slate-600 max-w-md mx-auto leading-relaxed">
+                    Kho đề thi không hiển thị công khai. Vui lòng vào mục <strong>Lớp học</strong> để tham gia lớp và làm các đề thi được giáo viên giao.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('classes')}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-blue-700 text-white text-sm font-semibold hover:bg-blue-800 transition-colors"
+                  >
+                    <Users className="w-4 h-4" />
+                    Vào lớp học để làm đề
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </section>
+            ) : (
+            /* Filter & Search Bar */
             <section className="space-y-4">
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div className="flex flex-wrap items-center gap-2">
@@ -1196,6 +1238,7 @@ function MainApp() {
                 </div>
               )}
             </section>
+            )}
           </div>
         )}
 
