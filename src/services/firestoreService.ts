@@ -614,6 +614,49 @@ export async function deleteUserAttempt(uid: string, attemptId: string): Promise
   }
 }
 
+export async function deleteAdminStudentAttemptRecord(
+  record: AdminStudentAttemptDetail,
+): Promise<void> {
+  if (record.id.startsWith('legacy_')) {
+    const colPath = `users/${record.studentUid}/wrongQuestions`;
+    try {
+      const snap = await getDocs(
+        query(collection(db, 'users', record.studentUid, 'wrongQuestions'), limit(300)),
+      );
+      const targetExamKey = normalizeExamTitleKey(record.examTitle);
+      const docsToDelete = snap.docs.filter((d) => {
+        const data = d.data() as { examId?: string; examTitle?: string };
+        return (
+          (record.examId && data.examId === record.examId) ||
+          (targetExamKey && normalizeExamTitleKey(data.examTitle) === targetExamKey)
+        );
+      });
+      for (let i = 0; i < docsToDelete.length; i += 200) {
+        const batch = writeBatch(db);
+        for (const docSnap of docsToDelete.slice(i, i + 200)) {
+          batch.delete(docSnap.ref);
+        }
+        await batch.commit();
+      }
+      return;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, colPath);
+    }
+  }
+
+  if (record.recordKind === 'submission' && record.classId) {
+    const path = `classrooms/${record.classId}/submissions/${record.id}`;
+    try {
+      await deleteDoc(doc(db, 'classrooms', record.classId, 'submissions', record.id));
+      return;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  }
+
+  await deleteUserAttempt(record.studentUid, record.id);
+}
+
 export async function fetchUserAttempts(uid: string): Promise<ExamAttemptRecord[]> {
   const path = `users/${uid}/attempts`;
   try {

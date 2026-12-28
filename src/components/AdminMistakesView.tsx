@@ -12,12 +12,14 @@ import {
   History,
   RefreshCw,
   Search,
+  Trash2,
   Users,
   XCircle,
 } from 'lucide-react';
 import { formatFirestoreUiError } from '../firebase';
 import {
   backfillHistoricalStudentMistakes,
+  deleteAdminStudentAttemptRecord,
   fetchAdminStudentMistakesOverview,
   saveAdminStudentMistakesForSubmission,
   type BackfillMistakesSummary,
@@ -92,6 +94,8 @@ export const AdminMistakesView: React.FC<AdminMistakesViewProps> = ({
   const [expandedExplanations, setExpandedExplanations] = useState<Set<string>>(new Set());
   const [manualWrongIds, setManualWrongIds] = useState<string[]>([]);
   const [savingManualMistakes, setSavingManualMistakes] = useState(false);
+  const [confirmDeleteRecordKey, setConfirmDeleteRecordKey] = useState<string | null>(null);
+  const [deletingRecordKey, setDeletingRecordKey] = useState<string | null>(null);
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
@@ -142,6 +146,29 @@ export const AdminMistakesView: React.FC<AdminMistakesViewProps> = ({
       );
     } finally {
       setSyncingPast(false);
+    }
+  };
+
+  const handleDeleteRecord = async (rec: AdminStudentAttemptDetail) => {
+    const recKey = `${rec.recordKind}_${rec.id}`;
+    setDeletingRecordKey(recKey);
+    try {
+      await deleteAdminStudentAttemptRecord(rec);
+      setRecords((prev) => {
+        const next = prev.filter((item) => !(item.recordKind === rec.recordKind && item.id === rec.id));
+        if (selectedRecordId === rec.id) {
+          setSelectedRecordId(next[0]?.id || null);
+        }
+        return next;
+      });
+      setConfirmDeleteRecordKey(null);
+      onNotify(`Đã xóa bài làm "${rec.examTitle}" của ${rec.studentName}.`);
+    } catch (err) {
+      onNotify(
+        formatFirestoreUiError(err, 'Không thể xóa bài làm này. Vui lòng kiểm tra quyền Admin.'),
+      );
+    } finally {
+      setDeletingRecordKey(null);
     }
   };
 
@@ -584,25 +611,36 @@ export const AdminMistakesView: React.FC<AdminMistakesViewProps> = ({
 
             <div className="divide-y divide-slate-100 max-h-[72vh] overflow-y-auto">
               {filteredRecords.map((rec) => {
+                const recKey = `${rec.recordKind}_${rec.id}`;
                 const isSelected = selectedRecord?.id === rec.id;
                 const wrongCount = rec.wrongDetails.length;
                 const isLegacySynth = rec.id.startsWith('legacy_');
+                const isConfirming = confirmDeleteRecordKey === recKey;
+                const isDeleting = deletingRecordKey === recKey;
                 return (
-                  <button
-                    key={`${rec.recordKind}_${rec.id}`}
-                    type="button"
+                  <div
+                    key={recKey}
+                    role="button"
+                    tabIndex={0}
                     onClick={() => {
                       setSelectedRecordId(rec.id);
                       setDetailFilter('wrong');
                     }}
-                    className={`w-full text-left p-4 transition-colors space-y-1.5 ${
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedRecordId(rec.id);
+                        setDetailFilter('wrong');
+                      }
+                    }}
+                    className={`w-full text-left p-4 transition-colors space-y-1.5 cursor-pointer ${
                       isSelected
                         ? 'bg-blue-50/80 border-l-4 border-l-blue-700'
                         : 'hover:bg-slate-50/80 border-l-4 border-l-transparent'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <div className="font-display font-bold text-sm text-slate-900 truncate">
                           {rec.studentName}
                         </div>
@@ -611,13 +649,52 @@ export const AdminMistakesView: React.FC<AdminMistakesViewProps> = ({
                         </div>
                       </div>
 
-                      {!isLegacySynth && (
-                        <div className="text-right shrink-0">
-                          <div className="font-mono-code text-sm font-bold text-blue-700 tabular-nums">
-                            {rec.score}/{rec.maxScore}
+                      <div className="flex items-start gap-1.5 shrink-0">
+                        {!isLegacySynth && (
+                          <div className="text-right">
+                            <div className="font-mono-code text-sm font-bold text-blue-700 tabular-nums">
+                              {rec.score}/{rec.maxScore}
+                            </div>
                           </div>
-                        </div>
-                      )}
+                        )}
+
+                        {isConfirming ? (
+                          <div
+                            className="inline-flex items-center gap-1"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              disabled={isDeleting}
+                              onClick={() => void handleDeleteRecord(rec)}
+                              className="px-2 py-0.5 rounded bg-red-600 text-white text-[11px] font-semibold hover:bg-red-700 disabled:opacity-50"
+                            >
+                              {isDeleting ? '...' : 'Xóa'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isDeleting}
+                              onClick={() => setConfirmDeleteRecordKey(null)}
+                              className="px-2 py-0.5 rounded border border-slate-300 bg-white text-slate-600 text-[11px] hover:bg-slate-100"
+                            >
+                              Hủy
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setConfirmDeleteRecordKey(recKey);
+                            }}
+                            className="p-1 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+                            title="Xóa bài làm này"
+                            aria-label={`Xóa bài làm ${rec.examTitle} của ${rec.studentName}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
@@ -647,7 +724,7 @@ export const AdminMistakesView: React.FC<AdminMistakesViewProps> = ({
                         </span>
                       )}
                     </div>
-                  </button>
+                  </div>
                 );
               })}
             </div>
@@ -674,14 +751,52 @@ export const AdminMistakesView: React.FC<AdminMistakesViewProps> = ({
                       </h3>
                     </div>
 
-                    {!selectedRecord.id.startsWith('legacy_') && (
-                      <div className="text-right shrink-0">
-                        <div className="text-xs text-slate-500">Tổng điểm</div>
-                        <div className="text-xl font-display font-bold text-blue-700 tabular-nums">
-                          {selectedRecord.score}/{selectedRecord.maxScore} đ
+                    <div className="flex items-start gap-3 shrink-0">
+                      {!selectedRecord.id.startsWith('legacy_') && (
+                        <div className="text-right">
+                          <div className="text-xs text-slate-500">Tổng điểm</div>
+                          <div className="text-xl font-display font-bold text-blue-700 tabular-nums">
+                            {selectedRecord.score}/{selectedRecord.maxScore} đ
+                          </div>
                         </div>
-                      </div>
-                    )}
+                      )}
+
+                      {(() => {
+                        const selKey = `${selectedRecord.recordKind}_${selectedRecord.id}`;
+                        const isConfirmingSel = confirmDeleteRecordKey === selKey;
+                        const isDeletingSel = deletingRecordKey === selKey;
+                        return isConfirmingSel ? (
+                          <div className="inline-flex items-center gap-1.5 pt-1">
+                            <button
+                              type="button"
+                              disabled={isDeletingSel}
+                              onClick={() => void handleDeleteRecord(selectedRecord)}
+                              className="px-2.5 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700 disabled:opacity-50"
+                            >
+                              {isDeletingSel ? 'Đang xóa...' : 'Xác nhận xóa'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isDeletingSel}
+                              onClick={() => setConfirmDeleteRecordKey(null)}
+                              className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 text-xs font-medium hover:bg-slate-100"
+                            >
+                              Hủy
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteRecordKey(selKey)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:border-red-200 hover:bg-red-50 hover:text-red-700 transition-colors mt-1"
+                            title="Xóa bài làm này"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Xóa</span>
+                          </button>
+                        );
+                      })()}
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600 tabular-nums">
