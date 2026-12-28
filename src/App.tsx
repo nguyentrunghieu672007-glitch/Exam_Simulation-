@@ -23,13 +23,13 @@ import {
 import { AdminExamDetailModal } from './components/AdminExamDetailModal';
 import { AdminExamStudio } from './components/AdminExamStudio';
 import { AdminMistakesView } from './components/AdminMistakesView';
+import { AdminPracticeView } from './components/AdminPracticeView';
 import { ClassroomsView } from './components/ClassroomsView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ExamAnswerKeyModal } from './components/ExamAnswerKeyModal';
 import { ExamRoom } from './components/ExamRoom';
 import { QuestionBankView } from './components/QuestionBankView';
 import { HistoryView, RevisionBankView } from './components/RevisionAndHistory';
-import { StudentPracticeView } from './components/StudentPracticeView';
 import { SAMPLE_EXAMS } from './data/sampleExams';
 import { auth, isUserAdmin, signInWithGoogle, signOutUser } from './firebase';
 import {
@@ -66,9 +66,13 @@ import {
   resolveExamFormat,
 } from './utils/examParser';
 import {
+  type AdminSelfAssignedEntry,
+  addAdminSelfAssigned,
   getPausedSessionKey,
+  loadAdminSelfAssigned,
   loadCachedDrillQuestions,
   loadPausedExams,
+  removeAdminSelfAssigned,
   removePausedExam,
   savePausedExam,
   toExamMetaFromPaused,
@@ -77,12 +81,11 @@ import {
 type AppTab =
   | 'library'
   | 'questions'
-  | 'practice'
+  | 'admin_practice'
   | 'classes'
   | 'revision'
   | 'history'
   | 'mistakes'
-  | 'admin_history'
   | 'admin';
 
 function MainApp() {
@@ -95,6 +98,7 @@ function MainApp() {
   const [attempts, setAttempts] = useState<ExamAttemptRecord[]>([]);
   const [wrongQuestions, setWrongQuestions] = useState<WrongQuestionRecord[]>([]);
   const [pausedSessions, setPausedSessions] = useState<PausedExamSession[]>([]);
+  const [selfAssignedEntries, setSelfAssignedEntries] = useState<AdminSelfAssignedEntry[]>([]);
   const [resumingSessionId, setResumingSessionId] = useState<string | null>(null);
   const [loadingData, setLoadingData] = useState(false);
 
@@ -143,13 +147,15 @@ function MainApp() {
       setAuthReady(true);
       if (!isUserAdmin(currentUser)) {
         setActiveTab((prev) =>
-          prev === 'admin' || prev === 'mistakes' || prev === 'admin_history'
+          prev === 'admin' || prev === 'mistakes' || prev === 'admin_practice'
             ? 'library'
             : prev,
         );
         setPausedSessions([]);
+        setSelfAssignedEntries([]);
       } else if (currentUser) {
         setPausedSessions(loadPausedExams(currentUser.uid));
+        setSelfAssignedEntries(loadAdminSelfAssigned(currentUser.uid));
       }
       if (currentUser) {
         try {
@@ -169,6 +175,7 @@ function MainApp() {
         setAttempts([]);
         setWrongQuestions([]);
         setPausedSessions([]);
+        setSelfAssignedEntries([]);
       }
     });
     return unsubscribe;
@@ -267,8 +274,51 @@ function MainApp() {
     setPausedSessions(nextList);
     setActiveExamSession(null);
     showToast(
-      `Đã lưu tạm bài "${exam.title}" (${snapshot.answeredCount}/${questions.length} câu). Bạn có thể mở lại trong mục Lịch sử làm bài.`,
+      `Đã lưu tạm bài "${exam.title}" (${snapshot.answeredCount}/${questions.length} câu). Bạn có thể mở lại trong mục Luyện tập.`,
     );
+  };
+
+  const handleAssignExamToSelf = (exam: Exam) => {
+    if (!user || !isUserAdmin(user)) return;
+    setSelfAssignedEntries(addAdminSelfAssigned(user.uid, exam.id));
+    showToast(`Đã giao đề "${exam.title}" cho bản thân.`);
+  };
+
+  const handleUnassignExamFromSelf = (examId: string) => {
+    if (!user || !isUserAdmin(user)) return;
+    setSelfAssignedEntries(removeAdminSelfAssigned(user.uid, examId));
+    showToast('Đã gỡ đề khỏi danh sách tự giao.');
+  };
+
+  const handleStartAdminPracticeExam = async (exam: Exam) => {
+    setLoadingExamId(exam.id);
+    try {
+      const questions = await fetchExamQuestions(exam, user?.uid);
+      if (questions.length === 0) {
+        showToast('Đề thi này chưa có câu hỏi nào.');
+        return;
+      }
+      const icKey = getPausedSessionKey(exam, true);
+      const normalKey = getPausedSessionKey(exam, false);
+      const savedDraft = isUserAdmin(user)
+        ? pausedSessions.find((s) => s.sessionKey === icKey) ||
+          pausedSessions.find((s) => s.sessionKey === normalKey) ||
+          null
+        : null;
+      setActiveExamSession({
+        exam,
+        questions,
+        instantCheckMode: true,
+        initialDraft: savedDraft || null,
+      });
+      if (savedDraft) {
+        showToast(`Đã tiếp tục bài "${exam.title}" từ vị trí bạn đã tạm dừng.`);
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Không thể tải đề thi.');
+    } finally {
+      setLoadingExamId(null);
+    }
   };
 
   const handleResumePausedSession = async (session: PausedExamSession) => {
@@ -616,14 +666,14 @@ function MainApp() {
         prev === 'admin' ||
         prev === 'mistakes' ||
         prev === 'questions' ||
-        prev === 'admin_history'
+        prev === 'admin_practice'
           ? 'library'
           : prev,
       );
       showToast('Đã chuyển sang chế độ Học sinh. Bạn có thể tự do quay lại chế độ Admin bất kỳ lúc nào.');
     } else {
       setActiveTab((prev) =>
-        prev === 'revision' || prev === 'history' || prev === 'practice' ? 'library' : prev,
+        prev === 'revision' || prev === 'history' ? 'library' : prev,
       );
       showToast('Đã quay lại chế độ Admin.');
     }
@@ -632,8 +682,11 @@ function MainApp() {
   const navItems: Array<{ id: AppTab; label: string }> = [
     { id: 'library', label: 'Kho đề thi' },
     ...(adminFlag
-      ? ([{ id: 'questions', label: 'Ngân hàng câu' }] as const)
-      : ([{ id: 'practice', label: 'Luyện tập' }] as const)),
+      ? ([
+          { id: 'questions', label: 'Ngân hàng câu' },
+          { id: 'admin_practice', label: 'Luyện tập' },
+        ] as const)
+      : []),
     { id: 'classes', label: 'Lớp học' },
     ...(!adminFlag
       ? ([
@@ -644,7 +697,6 @@ function MainApp() {
     ...(adminFlag
       ? ([
           { id: 'mistakes', label: 'Câu sai học sinh' },
-          { id: 'admin_history', label: 'Lịch sử làm bài' },
           { id: 'admin', label: 'Quản trị đề' },
         ] as const)
       : []),
@@ -910,7 +962,7 @@ function MainApp() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setActiveTab('admin_history')}
+                    onClick={() => setActiveTab('admin_practice')}
                     className="px-3 py-2 rounded-lg border border-amber-300 bg-white text-xs font-semibold text-amber-900 hover:bg-amber-50 transition-colors whitespace-nowrap"
                   >
                     Xem tất cả
@@ -1165,32 +1217,20 @@ function MainApp() {
           />
         )}
 
-        {activeTab === 'practice' && !adminFlag && (
-          <StudentPracticeView
-            user={user}
+        {activeTab === 'admin_practice' && adminFlag && (
+          <AdminPracticeView
             exams={allExams}
+            selfAssignedEntries={selfAssignedEntries}
             attempts={attempts}
-            wrongQuestions={wrongQuestions}
-            onStartDrillExam={handleStartTopicDrillExam}
-            onToggleMastered={async (item) => {
-              if (user) {
-                await toggleWrongQuestionMastered(user.uid, item);
-                await loadUserWorkspaceData(user);
-              } else {
-                setWrongQuestions((prev) =>
-                  prev.map((w) => (w.id === item.id ? { ...w, mastered: !w.mastered } : w)),
-                );
-              }
-            }}
-            onRemoveWrongItem={async (itemId) => {
-              if (user) {
-                await removeWrongQuestion(user.uid, itemId);
-                await loadUserWorkspaceData(user);
-              } else {
-                setWrongQuestions((prev) => prev.filter((w) => w.id !== itemId));
-              }
-            }}
-            onRequestSignIn={handleSignIn}
+            pausedSessions={pausedSessions}
+            loadingExamId={loadingExamId}
+            resumingSessionId={resumingSessionId}
+            onAssignExam={handleAssignExamToSelf}
+            onUnassignExam={handleUnassignExamFromSelf}
+            onStartPracticeExam={handleStartAdminPracticeExam}
+            onResumePaused={handleResumePausedSession}
+            onDeletePaused={handleDeletePausedSession}
+            onDeleteAttempt={handleDeleteAttempt}
           />
         )}
 
@@ -1246,20 +1286,6 @@ function MainApp() {
         )}
 
         {activeTab === 'history' && !adminFlag && <HistoryView attempts={attempts} />}
-
-        {activeTab === 'admin_history' && adminFlag && (
-          <HistoryView
-            attempts={attempts}
-            isAdminView
-            title="Lịch sử làm bài của Admin"
-            subtitle="Theo dõi các bài thi bạn đang tạm dừng để tiếp tục làm sau và danh sách các đề bạn đã nộp bài hoàn tất (tách biệt với thống kê bài nộp của học sinh)."
-            pausedSessions={pausedSessions}
-            resumingSessionId={resumingSessionId}
-            onResumePaused={handleResumePausedSession}
-            onDeletePaused={handleDeletePausedSession}
-            onDeleteAttempt={user ? handleDeleteAttempt : undefined}
-          />
-        )}
 
         {activeTab === 'mistakes' && adminFlag && user && (
           <AdminMistakesView

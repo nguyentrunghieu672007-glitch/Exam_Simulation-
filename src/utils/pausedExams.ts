@@ -139,3 +139,61 @@ export function toExamMetaFromPaused(session: PausedExamSession): Exam {
     showExplanationToStudent: session.showExplanationToStudent,
   };
 }
+
+export interface AdminSelfAssignedEntry {
+  examId: string;
+  assignedAt: number;
+}
+
+const getSelfAssignedKey = (uid: string) => `studyint_admin_self_assigned_${uid}`;
+
+export function loadAdminSelfAssigned(uid: string): AdminSelfAssignedEntry[] {
+  try {
+    const raw = localStorage.getItem(getSelfAssignedKey(uid));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is AdminSelfAssignedEntry =>
+          Boolean(
+            item &&
+              typeof item === 'object' &&
+              typeof (item as AdminSelfAssignedEntry).examId === 'string',
+          ),
+      )
+      .sort((a, b) => (b.assignedAt || 0) - (a.assignedAt || 0));
+  } catch {
+    return [];
+  }
+}
+
+export function addAdminSelfAssigned(
+  uid: string,
+  examId: string,
+): AdminSelfAssignedEntry[] {
+  const current = loadAdminSelfAssigned(uid).filter((e) => e.examId !== examId);
+  const next: AdminSelfAssignedEntry[] = [
+    { examId, assignedAt: Date.now() },
+    ...current,
+  ].slice(0, 100);
+  try {
+    localStorage.setItem(getSelfAssignedKey(uid), JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+  return next;
+}
+
+export function removeAdminSelfAssigned(
+  uid: string,
+  examId: string,
+): AdminSelfAssignedEntry[] {
+  const next = loadAdminSelfAssigned(uid).filter((e) => e.examId !== examId);
+  try {
+    localStorage.setItem(getSelfAssignedKey(uid), JSON.stringify(next));
+  } catch {
+    // Ignore storage errors
+  }
+  return next;
+}
