@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Bold,
   BookOpen,
   Check,
   CheckCircle2,
@@ -12,6 +13,7 @@ import {
   Eye,
   FileText,
   Filter,
+  Italic,
   KeyRound,
   Layers,
   Link2,
@@ -26,6 +28,7 @@ import {
   Shuffle,
   Tag,
   Trash2,
+  Underline,
   Upload,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
@@ -114,10 +117,30 @@ const LATEX_QUICK_SNIPPETS: Array<{ label: string; snippet: string }> = [
   { label: 'ℝ', snippet: '\\mathbb{R}' },
 ];
 
-const SAMPLE_COMBINED_LATEX = `% Mẫu đề Form Tổng hợp (Trắc nghiệm ABCD · Đúng/Sai · Trả lời ngắn · Tự luận)
+const SAMPLE_COMBINED_LATEX = `% Mẫu đề Form Tổng hợp (Hỗ trợ chữ đậm \\textbf{}, in nghiêng \\textit{}, gạch chân \\underline{} từng chữ & 4 dạng câu hỏi)
 PHẦN I
+\\textbf{\\textit{Mark the letter A, B, C, or D on your answer sheet to indicate the word whose underlined part differs from the other three in pronunciation in each of the following questions.}}
 \\begin{ex}
-Cho hàm số $y = \\dfrac{2x-1}{x+1}$. Tiệm cận đứng của đồ thị hàm số là đường thẳng có phương trình:
+\\choice
+{la\\underline{n}tern}
+{importa\\underline{n}t}
+{mo\\underline{n}ey}
+{\\True tha\\underline{n}k}
+\\loigiai{Phần gạch chân ở \\textbf{thank} phát âm là /ŋ/, các từ còn lại phát âm là /n/.}
+\\end{ex}
+
+\\begin{ex}
+\\textbf{Chọn từ có phần gạch chân phát âm khác các từ còn lại.}
+\\choice
+{\\underline{ch}emist}
+{\\underline{ch}orus}
+{\\True \\underline{ch}ance}
+{\\underline{ch}aos}
+\\loigiai{Phần gạch chân ở \\textbf{chance} phát âm là /tʃ/, các từ còn lại phát âm là /k/.}
+\\end{ex}
+
+\\begin{ex}
+Cho hàm số $y = \\dfrac{2x-1}{x+1}$. \\textbf{Tiệm cận đứng} của đồ thị hàm số là đường thẳng có phương trình:
 \\choice
 {\\True $x = -1$}
 {$x = 2$}
@@ -128,7 +151,7 @@ Cho hàm số $y = \\dfrac{2x-1}{x+1}$. Tiệm cận đứng của đồ thị h
 
 PHẦN II
 \\begin{ex}
-Cho hình chóp $S.ABCD$ có đáy $ABCD$ là hình vuông cạnh $a$, $SA \\perp (ABCD)$ và $SA = a\\sqrt{3}$. Xét tính đúng sai của các mệnh đề sau:
+Cho hình chóp $S.ABCD$ có đáy $ABCD$ là hình vuông cạnh $a$, $SA \\perp (ABCD)$ và $SA = a\\sqrt{3}$. \\textbf{Xét tính đúng sai} của các mệnh đề sau:
 \\choiceTF
 {\\True $BC \\perp (SAB)$}
 {\\True Thể tích khối chóp $S.ABCD$ bằng $\\dfrac{a^3\\sqrt{3}}{3}$}
@@ -187,8 +210,31 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
   onPreviewInExamRoom,
 }) => {
   const adminFlag = isUserAdmin(user);
+  const latexTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const [rawLatex, setRawLatex] = useState('');
+
+  const wrapLatexSelection = (cmd: 'textbf' | 'textit' | 'underline') => {
+    const el = latexTextareaRef.current;
+    const prefix = `\\${cmd}{`;
+    const suffix = '}';
+    if (!el) {
+      setRawLatex((prev) => `${prev}${prefix}${suffix}`);
+      return;
+    }
+    const start = el.selectionStart ?? rawLatex.length;
+    const end = el.selectionEnd ?? rawLatex.length;
+    const selected = rawLatex.slice(start, end);
+    const nextValue =
+      rawLatex.slice(0, start) + prefix + selected + suffix + rawLatex.slice(end);
+    setRawLatex(nextValue);
+    requestAnimationFrame(() => {
+      el.focus();
+      const cursorStart = start + prefix.length;
+      const cursorEnd = cursorStart + selected.length;
+      el.setSelectionRange(cursorStart, cursorEnd);
+    });
+  };
   const [filteredNoise, setFilteredNoise] = useState<string[]>([]);
   const [showNoiseLog, setShowNoiseLog] = useState(false);
 
@@ -1568,11 +1614,47 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
             </span>
           </div>
 
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => wrapLatexSelection('textbf')}
+                title="Bôi đậm chữ đang chọn (\\textbf{...})"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800 hover:bg-slate-100 hover:border-slate-400 transition-colors"
+              >
+                <Bold className="w-3.5 h-3.5" />
+                Đậm
+              </button>
+              <button
+                type="button"
+                onClick={() => wrapLatexSelection('textit')}
+                title="In nghiêng chữ đang chọn (\\textit{...})"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium italic text-slate-800 hover:bg-slate-100 hover:border-slate-400 transition-colors"
+              >
+                <Italic className="w-3.5 h-3.5" />
+                Nghiêng
+              </button>
+              <button
+                type="button"
+                onClick={() => wrapLatexSelection('underline')}
+                title="Gạch chân chữ đang chọn (\\underline{...}) — bôi đen 1 hoặc nhiều ký tự"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium underline underline-offset-2 text-slate-800 hover:bg-slate-100 hover:border-slate-400 transition-colors"
+              >
+                <Underline className="w-3.5 h-3.5" />
+                Gạch chân
+              </button>
+            </div>
+            <span className="text-[11px] text-slate-500">
+              Bôi đen chữ rồi bấm nút để bọc <span className="font-mono-code">\textbf&#123;&#125;</span>, <span className="font-mono-code">\textit&#123;&#125;</span>, <span className="font-mono-code">\underline&#123;&#125;</span> (gạch chân từng chữ như <span className="font-mono-code">la\underline&#123;n&#125;tern</span>).
+            </span>
+          </div>
+
           <textarea
+            ref={latexTextareaRef}
             value={rawLatex}
             onChange={(e) => setRawLatex(e.target.value)}
-            rows={8}
-            placeholder="Dán mã LaTeX đề thi vào đây (hỗ trợ Trắc nghiệm ABCD, Đúng/Sai, Trả lời ngắn và Tự luận \begin{bt}...\end{bt}) — có thể ghi sẵn đáp án & lời giải chi tiết ngay trong từng câu..."
+            rows={10}
+            placeholder="Dán mã LaTeX đề thi vào đây (hỗ trợ đoạn hướng dẫn \textbf{\textit{...}}, gạch chân từng chữ \underline{...}, Trắc nghiệm ABCD, Đúng/Sai, Trả lời ngắn và Tự luận \begin{bt}...\end{bt})..."
             className="w-full rounded-xl border border-slate-300 bg-slate-50/50 focus:bg-white p-4 font-mono-code text-xs sm:text-sm text-slate-800 leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-600 transition-colors"
           />
 

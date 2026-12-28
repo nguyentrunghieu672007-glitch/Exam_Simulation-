@@ -1702,9 +1702,9 @@ function unwrapSimpleTextCommand(src: string, cmd: string): string {
 }
 
 function unwrapLegacySwitchCommands(src: string): string {
-  // Unwrap {\bf ...}, {\it ...}, {\em ...}, {\rm ...} safely outside math mode
+  // Convert legacy {\bf ...}, {\it ...}, {\em ...} into modern commands and unwrap {\rm ...}, {\sf ...}, {\sc ...}
   let result = src;
-  const switchRx = /\{\s*\\(?:bf|bfseries|it|itshape|em|rm|sf|sc)\b\s*/;
+  const switchRx = /\{\s*\\(bf|bfseries|it|itshape|em|rm|sf|sc)\b\s*/;
   let safety = 0;
   while (safety < 200) {
     safety++;
@@ -1713,11 +1713,18 @@ function unwrapLegacySwitchCommands(src: string): string {
     const startBrace = match.index;
     const read = readBalancedBraces(result, startBrace);
     if (!read) break;
+    const cmd = match[1];
     const innerCleaned = read.content.replace(
       /^\s*\\(?:bf|bfseries|it|itshape|em|rm|sf|sc)\b\s*/,
       '',
     );
-    result = result.slice(0, startBrace) + innerCleaned + result.slice(read.endIndex);
+    let replacement = innerCleaned;
+    if (cmd === 'bf' || cmd === 'bfseries') {
+      replacement = `\\textbf{${innerCleaned}}`;
+    } else if (cmd === 'it' || cmd === 'itshape' || cmd === 'em') {
+      replacement = `\\textit{${innerCleaned}}`;
+    }
+    result = result.slice(0, startBrace) + replacement + result.slice(read.endIndex);
   }
   return result;
 }
@@ -1771,10 +1778,6 @@ function normalizeTextOnlySegment(segment: string): string {
 
   s = unwrapTwoArgTextCommand(s, 'textcolor');
   for (const cmd of [
-    'textbf',
-    'textit',
-    'emph',
-    'underline',
     'textrm',
     'textsf',
     'textsc',
@@ -1785,6 +1788,38 @@ function normalizeTextOnlySegment(segment: string): string {
   }
   s = unwrapLegacySwitchCommands(s);
   return s;
+}
+
+function stripOuterFormattingTags(line: string): string {
+  return line
+    .replace(/\\(?:textbf|textit|emph|underline)\{/g, '')
+    .replace(/\}/g, '')
+    .trim();
+}
+
+function extractLeadingInstructionText(gap: string): string {
+  if (!gap.trim()) return '';
+  const normalized = normalizeLatexFragment(
+    gap
+      .replace(/\\(?:section|subsection|subsubsection)\*?\{([^}]*)\}/gi, '\n$1\n')
+      .replace(/\\(?:newpage|clearpage|pagebreak|centering|noindent)\b/gi, ''),
+  );
+  if (!normalized) return '';
+
+  const keptLines = normalized
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => {
+      if (!line) return false;
+      const plain = stripOuterFormattingTags(line);
+      // Skip bare PHẦN I / II / III / IV / TỰ LUẬN marker lines
+      if (/^(?:PHẦN|Phần)\s+(?:IV|I{1,3}|TỰ\s+LUẬN)\s*[.:–—-]?\s*$/i.test(plain)) {
+        return false;
+      }
+      return true;
+    });
+
+  return keptLines.join('\n').trim();
 }
 
 function convertLatexListChoices(src: string, preferTrueFalse = false): string {
@@ -1946,8 +1981,14 @@ export function parseLatexExamLocal(
   }
 
   const questions: ParsedExamResponse['questions'] = [];
+  let prevEnd = 0;
 
   for (const item of exMatches) {
+    const leadingText = extractLeadingInstructionText(source.slice(prevEnd, item.index));
+    prevEnd = item.endIndex;
+    const withLeading = (stem: string) =>
+      leadingText ? (stem ? `${leadingText}\n${stem}` : leadingText) : stem;
+
     let block = item.body;
     let detectedPart: 'I' | 'II' | 'III' | 'TL' | undefined =
       examFormat === 'full_essay' ? 'TL' : undefined;
@@ -1986,7 +2027,7 @@ export function parseLatexExamLocal(
     // 4. Extract \choiceTF / \choiceTFt (Part II True/False)
     const tfCmd = extractCommandArgs(block, ['choiceTF', 'choiceTFt', 'choiceTFp'], 4);
     if (tfCmd) {
-      const stem = cleanStemPrefix(normalizeLatexFragment(tfCmd.cleanedSrc));
+      const stem = withLeading(cleanStemPrefix(normalizeLatexFragment(tfCmd.cleanedSrc)));
 
       const statements: TrueFalseStatement[] = (['a', 'b', 'c', 'd'] as const).map((id, i) => {
         const rawOpt = tfCmd.args[i] || '';
@@ -2016,7 +2057,7 @@ export function parseLatexExamLocal(
     // 5. Extract \choice (Part I MCQ)
     const mcqCmd = extractCommandArgs(block, ['choice', 'Choice', 'motcot', 'haicot', 'boncot'], 4);
     if (mcqCmd) {
-      const stem = cleanStemPrefix(normalizeLatexFragment(mcqCmd.cleanedSrc));
+      const stem = withLeading(cleanStemPrefix(normalizeLatexFragment(mcqCmd.cleanedSrc)));
 
       let correctOption: 'A' | 'B' | 'C' | 'D' | '' = '';
       const keys = ['A', 'B', 'C', 'D'] as const;
@@ -2053,7 +2094,7 @@ export function parseLatexExamLocal(
     // 6. Extract \shortans / \dapso / Phần III Short Answer
     if (ansHints.shortAnswer || detectedPart === 'III') {
       const shortAnswer = (ansHints.shortAnswer || '').slice(0, 4);
-      const stem = cleanStemPrefix(normalizeLatexFragment(block));
+      const stem = withLeading(cleanStemPrefix(normalizeLatexFragment(block)));
 
       questions.push({
         order: questions.length + 1,
@@ -2078,8 +2119,10 @@ export function parseLatexExamLocal(
     const mcqFallback = findOrderedMcqOptions(normalizedBlock);
 
     if (detectedPart === 'II' && examFormat !== 'full_mcq' && examFormat !== 'full_essay') {
-      const stem = cleanStemPrefix(
-        tfFallback ? normalizedBlock.slice(0, tfFallback.stemEndIndex) : normalizedBlock,
+      const stem = withLeading(
+        cleanStemPrefix(
+          tfFallback ? normalizedBlock.slice(0, tfFallback.stemEndIndex) : normalizedBlock,
+        ),
       );
       const statements = (['a', 'b', 'c', 'd'] as const).map((id, idx) => {
         const rawSt = tfFallback?.statements.find((s) => s.id === id)?.text || '';
@@ -2107,7 +2150,9 @@ export function parseLatexExamLocal(
         hasFigure: hasFigure || /(hình\s*(vẽ|bên|sau)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
       });
     } else if (tfFallback && !mcqFallback && examFormat !== 'full_mcq' && examFormat !== 'full_essay') {
-      const stem = cleanStemPrefix(normalizedBlock.slice(0, tfFallback.stemEndIndex));
+      const stem = withLeading(
+        cleanStemPrefix(normalizedBlock.slice(0, tfFallback.stemEndIndex)),
+      );
       const statements = (['a', 'b', 'c', 'd'] as const).map((id, idx) => {
         const rawSt = tfFallback.statements.find((s) => s.id === id)?.text || '';
         const hasTrueTag = /\\(?:True|Dung)(?![a-zA-Z])/i.test(rawSt);
@@ -2134,7 +2179,9 @@ export function parseLatexExamLocal(
         hasFigure: hasFigure || /(hình\s*(vẽ|bên|sau)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
       });
     } else if (mcqFallback && examFormat !== 'full_essay' && detectedPart !== 'TL') {
-      const stem = cleanStemPrefix(normalizedBlock.slice(0, mcqFallback.stemEndIndex));
+      const stem = withLeading(
+        cleanStemPrefix(normalizedBlock.slice(0, mcqFallback.stemEndIndex)),
+      );
       let fallbackCorrect: 'A' | 'B' | 'C' | 'D' | '' = '';
       const cleanedOpts = mcqFallback.options.map((o) => {
         if (/\\(?:True|Dung)(?![a-zA-Z])/i.test(o.text)) {
@@ -2167,7 +2214,7 @@ export function parseLatexExamLocal(
       detectedPart === 'TL' ||
       (examFormat === 'mixed' && item.env === 'bt')
     ) {
-      const stem = cleanStemPrefix(normalizedBlock);
+      const stem = withLeading(cleanStemPrefix(normalizedBlock));
       questions.push({
         order: questions.length + 1,
         part: 'TL',
@@ -2180,7 +2227,7 @@ export function parseLatexExamLocal(
         hasFigure: hasFigure || /(hình\s*(vẽ|bên|sau)|đồ\s*thị|bảng\s*biến\s*thiên)/i.test(stem),
       });
     } else if (examFormat === 'full_mcq') {
-      const stem = cleanStemPrefix(normalizedBlock);
+      const stem = withLeading(cleanStemPrefix(normalizedBlock));
       questions.push({
         order: questions.length + 1,
         part: 'I',
@@ -2200,7 +2247,7 @@ export function parseLatexExamLocal(
         qualityWarning: 'Thiếu 4 đáp án A/B/C/D',
       });
     } else {
-      const stem = cleanStemPrefix(normalizedBlock);
+      const stem = withLeading(cleanStemPrefix(normalizedBlock));
       questions.push({
         order: questions.length + 1,
         part: 'III',
