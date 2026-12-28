@@ -83,19 +83,100 @@ function matchFormatCommand(
   return null;
 }
 
+function blankWidthClassFromCount(count: number): string {
+  if (count <= 4) return 'w-10';
+  if (count <= 6) return 'w-14';
+  if (count <= 9) return 'w-20';
+  if (count <= 13) return 'w-28';
+  return 'w-36';
+}
+
+function blankWidthClassFromLength(rawLen?: string): string {
+  if (!rawLen) return 'w-20';
+  const m = rawLen.trim().match(/^([\d.]+)\s*(cm|mm|em|ex|pt|in)$/i);
+  if (!m) return 'w-20';
+  const val = parseFloat(m[1]);
+  const unit = m[2].toLowerCase();
+  let cm = 1.8;
+  if (unit === 'cm') cm = val;
+  else if (unit === 'mm') cm = val * 0.1;
+  else if (unit === 'in') cm = val * 2.54;
+  else if (unit === 'em') cm = val * 0.42;
+  else if (unit === 'ex') cm = val * 0.22;
+  else if (unit === 'pt') cm = val * 0.035;
+  return blankWidthClassFromCount(Math.round(cm * 4));
+}
+
+function renderBlankSpan(
+  key: string,
+  widthClass: string,
+  dotted = false,
+): React.ReactNode {
+  return (
+    <span
+      key={key}
+      className={`inline-block ${widthClass} border-b-[1.5px] ${
+        dotted ? 'border-dotted' : 'border-solid'
+      } border-current align-baseline mx-1 leading-none`}
+      aria-label="chỗ trống"
+    >
+      {'\u00A0'}
+    </span>
+  );
+}
+
 function renderPlainTextWithBreaks(text: string, keyPrefix: string): React.ReactNode {
-  const lines = text.split('\n');
-  if (lines.length === 1) return text;
+  const parts = text.split(/(_{3,}|\n)/);
+  if (parts.length === 1) return text;
   return (
     <React.Fragment key={keyPrefix}>
-      {lines.map((line, lineIdx) => (
-        <React.Fragment key={`${keyPrefix}-${lineIdx}`}>
-          {line}
-          {lineIdx < lines.length - 1 && <br />}
-        </React.Fragment>
-      ))}
+      {parts.map((part, idx) => {
+        if (!part) return null;
+        if (part === '\n') return <br key={`${keyPrefix}-br-${idx}`} />;
+        if (/^_{3,}$/.test(part)) {
+          return renderBlankSpan(
+            `${keyPrefix}-blk-${idx}`,
+            blankWidthClassFromCount(part.length),
+          );
+        }
+        return <React.Fragment key={`${keyPrefix}-p-${idx}`}>{part}</React.Fragment>;
+      })}
     </React.Fragment>
   );
+}
+
+function matchBlankCommand(
+  src: string,
+  index: number,
+): { node: (key: string) => React.ReactNode; endIdx: number } | null {
+  const slice = src.slice(index);
+
+  const ruleMatch = slice.match(/^\\rule(?:\[[^\]]*\])?\{([^}]*)\}\{[^}]*\}/);
+  if (ruleMatch) {
+    const widthClass = blankWidthClassFromLength(ruleMatch[1]);
+    return {
+      node: (key) => renderBlankSpan(key, widthClass),
+      endIdx: index + ruleMatch[0].length,
+    };
+  }
+
+  const hruleMatch = slice.match(/^\\hrulefill(?![a-zA-Z])/);
+  if (hruleMatch) {
+    return {
+      node: (key) => renderBlankSpan(key, 'w-20'),
+      endIdx: index + hruleMatch[0].length,
+    };
+  }
+
+  const dotMatch = slice.match(/^\\dotfill(?![a-zA-Z])/);
+  if (dotMatch) {
+    return {
+      node: (key) => renderBlankSpan(key, 'w-20', true),
+      endIdx: index + dotMatch[0].length,
+    };
+  }
+
+  return null;
 }
 
 function renderFormattedNodes(input: string, keyPrefix: string): React.ReactNode[] {
@@ -120,12 +201,40 @@ function renderFormattedNodes(input: string, keyPrefix: string): React.ReactNode
       continue;
     }
 
-    // Inline LaTeX text formatting: \textbf{...}, \textit{...}, \emph{...}, \underline{...}
+    // Escaped LaTeX underscore \_ -> _ (so \_\_\_\_\_\_\_ merges into a continuous blank)
+    if (input[i] === '\\' && input[i + 1] === '_') {
+      textBuf += '_';
+      i += 2;
+      continue;
+    }
+
+    // LaTeX fill-in-the-blank commands: \rule{...}{...}, \hrulefill, \dotfill
     if (input[i] === '\\') {
+      const blankCmd = matchBlankCommand(input, i);
+      if (blankCmd) {
+        flushText();
+        const nodeKey = `${keyPrefix}-blk${tokenIdx++}`;
+        nodes.push(blankCmd.node(nodeKey));
+        i = blankCmd.endIdx;
+        continue;
+      }
+
+      // Inline LaTeX text formatting: \textbf{...}, \textit{...}, \emph{...}, \underline{...}
       const fmt = matchFormatCommand(input, i);
       if (fmt) {
         flushText();
         const nodeKey = `${keyPrefix}-${fmt.cmd}${tokenIdx++}`;
+        if (
+          fmt.cmd === 'underline' &&
+          /^(?:\s|~|\\quad|\\qquad|\\hspace\*?\{[^}]*\})*$/.test(fmt.content)
+        ) {
+          const hspaceMatch = fmt.content.match(/\\hspace\*?\{([^}]*)\}/);
+          nodes.push(
+            renderBlankSpan(nodeKey, blankWidthClassFromLength(hspaceMatch?.[1])),
+          );
+          i = fmt.endIdx;
+          continue;
+        }
         const children = renderFormattedNodes(fmt.content, nodeKey);
         if (fmt.cmd === 'textbf') {
           nodes.push(

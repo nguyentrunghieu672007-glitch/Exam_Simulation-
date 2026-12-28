@@ -140,6 +140,16 @@ PHẦN I
 \\end{ex}
 
 \\begin{ex}
+The Vietnamese often prepare _______ to worship their ancestors during Tet holiday.
+\\choice
+{\\True offerings}
+{lanterns}
+{customs}
+{longevities}
+\\loigiai{\\textbf{offerings} (lễ vật cúng): Người Việt thường chuẩn bị lễ vật để thờ cúng tổ tiên vào dịp Tết.}
+\\end{ex}
+
+\\begin{ex}
 Cho hàm số $y = \\dfrac{2x-1}{x+1}$. \\textbf{Tiệm cận đứng} của đồ thị hàm số là đường thẳng có phương trình:
 \\choice
 {\\True $x = -1$}
@@ -233,6 +243,23 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
       const cursorStart = start + prefix.length;
       const cursorEnd = cursorStart + selected.length;
       el.setSelectionRange(cursorStart, cursorEnd);
+    });
+  };
+
+  const insertLatexSnippet = (snippet: string) => {
+    const el = latexTextareaRef.current;
+    if (!el) {
+      setRawLatex((prev) => `${prev}${snippet}`);
+      return;
+    }
+    const start = el.selectionStart ?? rawLatex.length;
+    const end = el.selectionEnd ?? rawLatex.length;
+    const nextValue = rawLatex.slice(0, start) + snippet + rawLatex.slice(end);
+    setRawLatex(nextValue);
+    requestAnimationFrame(() => {
+      el.focus();
+      const pos = start + snippet.length;
+      el.setSelectionRange(pos, pos);
     });
   };
   const [filteredNoise, setFilteredNoise] = useState<string[]>([]);
@@ -1643,9 +1670,18 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                 <Underline className="w-3.5 h-3.5" />
                 Gạch chân
               </button>
+              <button
+                type="button"
+                onClick={() => insertLatexSnippet('_______')}
+                title="Chèn chỗ trống điền từ (_______)"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-800 hover:bg-slate-100 hover:border-slate-400 transition-colors"
+              >
+                <span className="inline-block w-4 border-b-[1.5px] border-slate-800 translate-y-0.5" />
+                Chỗ trống
+              </button>
             </div>
             <span className="text-[11px] text-slate-500">
-              Bôi đen chữ rồi bấm nút để bọc <span className="font-mono-code">\textbf&#123;&#125;</span>, <span className="font-mono-code">\textit&#123;&#125;</span>, <span className="font-mono-code">\underline&#123;&#125;</span> (gạch chân từng chữ như <span className="font-mono-code">la\underline&#123;n&#125;tern</span>).
+              Hỗ trợ <span className="font-mono-code">\textbf&#123;&#125;</span>, <span className="font-mono-code">\textit&#123;&#125;</span>, <span className="font-mono-code">\underline&#123;&#125;</span> và chỗ trống <span className="font-mono-code">_______</span>, <span className="font-mono-code">\_\_\_\_</span>, <span className="font-mono-code">\underline&#123;\hspace&#123;...&#125;&#125;</span>, <span className="font-mono-code">\rule&#123;...&#125;</span>.
             </span>
           </div>
 

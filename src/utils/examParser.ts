@@ -1757,8 +1757,38 @@ function unwrapTwoArgTextCommand(src: string, cmd: string): string {
   return result;
 }
 
+function blankLengthToUnderscores(rawLen?: string): string {
+  if (!rawLen) return '_______';
+  const m = rawLen.trim().match(/^([\d.]+)\s*(cm|mm|em|ex|pt|in)$/i);
+  if (!m) return '_______';
+  const val = parseFloat(m[1]);
+  const unit = m[2].toLowerCase();
+  let cm = 1.8;
+  if (unit === 'cm') cm = val;
+  else if (unit === 'mm') cm = val * 0.1;
+  else if (unit === 'in') cm = val * 2.54;
+  else if (unit === 'em') cm = val * 0.42;
+  else if (unit === 'ex') cm = val * 0.22;
+  else if (unit === 'pt') cm = val * 0.035;
+  const count = Math.min(16, Math.max(5, Math.round(cm * 4)));
+  return '_'.repeat(count);
+}
+
 function normalizeTextOnlySegment(segment: string): string {
   let s = segment
+    // Normalize LaTeX fill-in-the-blank patterns BEFORE stripping \hspace/\quad/\qquad/~
+    .replace(
+      /\\underline\{\s*(?:\\hspace\*?\{([^}]*)\}|\\qquad|\\quad|~|\s)*\}/g,
+      (_m, len: string | undefined) => blankLengthToUnderscores(len),
+    )
+    .replace(
+      /\\rule(?:\[[^\]]*\])?\{([^}]*)\}\{[^}]*\}/g,
+      (_m, len: string) => blankLengthToUnderscores(len),
+    )
+    .replace(/\\hrulefill(?![a-zA-Z])/g, '_______')
+    .replace(/\\dotfill(?![a-zA-Z])/g, '_______')
+    // Unescape LaTeX underscores outside math (e.g. \_\_\_\_\_\_\_ -> _______)
+    .replace(/\\_/g, '_')
     .replace(/~/g, ' ')
     .replace(/\\qquad\b/g, '  ')
     .replace(/\\quad\b/g, '  ')
