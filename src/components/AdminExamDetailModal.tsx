@@ -53,6 +53,10 @@ import {
   hasQuestionAnswerKey,
 } from './ExamAnswerKeyModal';
 import { ExamPdfPrintModal } from './ExamPdfPrintModal';
+import {
+  getExplanationImages,
+  getQuestionImages,
+} from '../utils/questionImages';
 import { MathText } from './MathText';
 
 interface AdminExamDetailModalProps {
@@ -198,7 +202,9 @@ export const AdminExamDetailModal: React.FC<AdminExamDetailModalProps> = ({
   );
   const explainedCount = useMemo(
     () =>
-      questions.filter((q) => Boolean(q.explanation?.trim() || q.explanationImageUrl)).length,
+      questions.filter((q) =>
+        Boolean(q.explanation?.trim() || getExplanationImages(q).length > 0),
+      ).length,
     [questions],
   );
   const totalPoints = useMemo(
@@ -519,7 +525,9 @@ export const AdminExamDetailModal: React.FC<AdminExamDetailModalProps> = ({
                 <div className="space-y-4">
                   {filteredQuestions.map((q) => {
                     const topic = getEffectiveQuestionTopic(q, exam.subject);
-                    const hasExp = Boolean(q.explanation?.trim() || q.explanationImageUrl);
+                    const hasExp = Boolean(
+                      q.explanation?.trim() || getExplanationImages(q).length > 0,
+                    );
 
                     return (
                       <article
@@ -563,14 +571,17 @@ export const AdminExamDetailModal: React.FC<AdminExamDetailModalProps> = ({
                           ) : (
                             <span className="text-slate-400 italic">(Đề bài dạng ảnh minh họa)</span>
                           )}
-                          {q.imageUrl && (
-                            <div>
-                              <img
-                                src={q.imageUrl}
-                                alt={`Hình minh họa Câu ${q.order}`}
-                                referrerPolicy="no-referrer"
-                                className="max-h-72 w-auto max-w-full rounded-lg border border-slate-200 bg-white object-contain"
-                              />
+                          {getQuestionImages(q).length > 0 && (
+                            <div className="flex flex-col gap-2.5">
+                              {getQuestionImages(q).map((imgSrc, imgIdx) => (
+                                <img
+                                  key={`${q.id}_dtq_${imgIdx}`}
+                                  src={imgSrc}
+                                  alt={`Hình minh họa Câu ${q.order} (${imgIdx + 1})`}
+                                  referrerPolicy="no-referrer"
+                                  className="max-h-72 w-auto max-w-full rounded-lg border border-slate-200 bg-white object-contain"
+                                />
+                              ))}
                             </div>
                           )}
                         </div>
@@ -659,13 +670,18 @@ export const AdminExamDetailModal: React.FC<AdminExamDetailModalProps> = ({
                                     <MathText text={q.explanation} />
                                   </div>
                                 )}
-                                {q.explanationImageUrl && (
-                                  <img
-                                    src={q.explanationImageUrl}
-                                    alt={`Ảnh lời giải Câu ${q.order}`}
-                                    referrerPolicy="no-referrer"
-                                    className="max-h-64 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
-                                  />
+                                {getExplanationImages(q).length > 0 && (
+                                  <div className="flex flex-col gap-2">
+                                    {getExplanationImages(q).map((imgSrc, imgIdx) => (
+                                      <img
+                                        key={`${q.id}_dtexp_${imgIdx}`}
+                                        src={imgSrc}
+                                        alt={`Ảnh lời giải Câu ${q.order} (${imgIdx + 1})`}
+                                        referrerPolicy="no-referrer"
+                                        className="max-h-64 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
+                                      />
+                                    ))}
+                                  </div>
                                 )}
                               </div>
                             ) : (

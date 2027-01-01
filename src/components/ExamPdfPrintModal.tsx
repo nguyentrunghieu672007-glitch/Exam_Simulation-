@@ -13,6 +13,10 @@ import {
 } from 'lucide-react';
 import type { ExamFormat, ExamGrade, ExamQuestion } from '../types/exam';
 import { formatDurationLabel, getGradeLabel, resolveExamFormat } from '../utils/examParser';
+import {
+  getExplanationImages,
+  getQuestionImages,
+} from '../utils/questionImages';
 import { MathText } from './MathText';
 
 interface ExamPdfPrintModalProps {
@@ -251,19 +255,22 @@ export const ExamPdfPrintModal: React.FC<ExamPdfPrintModalProps> = ({
                 </div>
               </div>
 
-              {q.imageUrl && (
-                <div style={{ marginTop: '8px', marginBottom: '6px', textAlign: 'center' }}>
-                  <img
-                    src={q.imageUrl}
-                    alt={`Hình minh họa Câu ${q.order}`}
-                    style={{
-                      maxHeight: '210px',
-                      maxWidth: '100%',
-                      objectFit: 'contain',
-                      margin: '0 auto',
-                      display: 'inline-block',
-                    }}
-                  />
+              {getQuestionImages(q).length > 0 && (
+                <div style={{ marginTop: '8px', marginBottom: '6px', textAlign: 'center', display: 'flex', flexDirection: 'column', gap: '6px', alignItems: 'center' }}>
+                  {getQuestionImages(q).map((imgSrc, imgIdx) => (
+                    <img
+                      key={`${q.id}_pdfq_${imgIdx}`}
+                      src={imgSrc}
+                      alt={`Hình minh họa Câu ${q.order} (${imgIdx + 1})`}
+                      style={{
+                        maxHeight: '210px',
+                        maxWidth: '100%',
+                        objectFit: 'contain',
+                        margin: '0 auto',
+                        display: 'inline-block',
+                      }}
+                    />
+                  ))}
                 </div>
               )}
 
@@ -716,7 +723,7 @@ export const ExamPdfPrintModal: React.FC<ExamPdfPrintModalProps> = ({
       });
 
       const explainedQuestions = sortedQuestions.filter((q) =>
-        Boolean(q.explanation?.trim() || q.explanationImageUrl),
+        Boolean(q.explanation?.trim() || getExplanationImages(q).length > 0),
       );
       if (explainedQuestions.length > 0) {
         list.push({
@@ -758,20 +765,23 @@ export const ExamPdfPrintModal: React.FC<ExamPdfPrintModalProps> = ({
                   Lời giải Câu {q.order}:
                 </div>
                 {q.explanation?.trim() && <MathText text={q.explanation} />}
-                {q.explanationImageUrl && (
-                  <div style={{ marginTop: q.explanation?.trim() ? '6px' : '2px' }}>
-                    <img
-                      src={q.explanationImageUrl}
-                      alt={`Ảnh lời giải Câu ${q.order}`}
-                      style={{
-                        maxHeight: '220px',
-                        maxWidth: '100%',
-                        objectFit: 'contain',
-                        borderRadius: '4px',
-                        border: '1px solid #cbd5e1',
-                        backgroundColor: '#ffffff',
-                      }}
-                    />
+                {getExplanationImages(q).length > 0 && (
+                  <div style={{ marginTop: q.explanation?.trim() ? '6px' : '2px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    {getExplanationImages(q).map((imgSrc, imgIdx) => (
+                      <img
+                        key={`${q.id}_pdfexp_${imgIdx}`}
+                        src={imgSrc}
+                        alt={`Ảnh lời giải Câu ${q.order} (${imgIdx + 1})`}
+                        style={{
+                          maxHeight: '220px',
+                          maxWidth: '100%',
+                          objectFit: 'contain',
+                          borderRadius: '4px',
+                          border: '1px solid #cbd5e1',
+                          backgroundColor: '#ffffff',
+                        }}
+                      />
+                    ))}
                   </div>
                 )}
               </div>

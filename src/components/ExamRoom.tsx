@@ -47,6 +47,10 @@ import {
   resolveExamFormat,
 } from '../utils/examParser';
 import { ExamPdfPrintModal } from './ExamPdfPrintModal';
+import {
+  getExplanationImages,
+  getQuestionImages,
+} from '../utils/questionImages';
 import { MathText } from './MathText';
 
 interface ExamRoomProps {
@@ -538,28 +542,34 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
           <MathText text={q.stem} />
         </div>
 
-        {/* Attached Figure / Diagram with Zoom */}
-        {q.imageUrl && (
-          <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 flex flex-col items-center gap-3">
-            <div className="relative group max-w-full">
-              <img
-                src={q.imageUrl}
-                alt={`Hình minh họa Câu ${q.order}`}
-                referrerPolicy="no-referrer"
-                onClick={() => setZoomedImageUrl(q.imageUrl!)}
-                className="max-h-72 w-auto mx-auto rounded-lg border border-slate-200 bg-white object-contain cursor-zoom-in"
-              />
-              <button
-                type="button"
-                onClick={() => setZoomedImageUrl(q.imageUrl!)}
-                className="mt-2 mx-auto flex items-center gap-1.5 text-xs font-medium text-blue-700 hover:text-blue-800 transition-colors"
-              >
-                <Maximize2 className="w-3.5 h-3.5" />
-                Phóng to hình minh họa
-              </button>
+        {/* Attached Figure / Diagram(s) with Zoom */}
+        {(() => {
+          const qImages = getQuestionImages(q);
+          if (qImages.length === 0) return null;
+          return (
+            <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 flex flex-col items-center gap-4">
+              {qImages.map((imgSrc, imgIdx) => (
+                <div key={`${q.id}_img_${imgIdx}`} className="relative group max-w-full flex flex-col items-center">
+                  <img
+                    src={imgSrc}
+                    alt={`Hình minh họa Câu ${q.order}${qImages.length > 1 ? ` (${imgIdx + 1})` : ''}`}
+                    referrerPolicy="no-referrer"
+                    onClick={() => setZoomedImageUrl(imgSrc)}
+                    className="max-h-72 w-auto mx-auto rounded-lg border border-slate-200 bg-white object-contain cursor-zoom-in"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setZoomedImageUrl(imgSrc)}
+                    className="mt-1.5 mx-auto flex items-center gap-1.5 text-xs font-medium text-blue-700 hover:text-blue-800 transition-colors"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
+                    {qImages.length > 1 ? `Phóng to hình ${imgIdx + 1}` : 'Phóng to hình minh họa'}
+                  </button>
+                </div>
+              ))}
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* PART I: MCQ A/B/C/D */}
         {q.type === 'mcq' && (
@@ -965,7 +975,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
           </div>
         )}
 
-        {isCardRevealed && (q.explanation?.trim() || q.explanationImageUrl) && (
+        {isCardRevealed && (q.explanation?.trim() || getExplanationImages(q).length > 0) && (
           canShowExplanation ? (
             <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50/40 px-4 py-3.5 space-y-2">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-blue-800">
@@ -977,15 +987,19 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                   <MathText text={q.explanation} />
                 </div>
               )}
-              {q.explanationImageUrl && (
-                <div>
-                  <img
-                    src={q.explanationImageUrl}
-                    alt={`Ảnh lời giải Câu ${q.order}`}
-                    referrerPolicy="no-referrer"
-                    onClick={() => setZoomedImageUrl(q.explanationImageUrl!)}
-                    className="max-h-72 w-auto max-w-full rounded-lg border border-slate-200 bg-white object-contain cursor-zoom-in"
-                  />
+              {getExplanationImages(q).length > 0 && (
+                <div className="flex flex-col gap-2.5">
+                  {getExplanationImages(q).map((imgSrc, imgIdx) => (
+                    <div key={`${q.id}_expimg_${imgIdx}`}>
+                      <img
+                        src={imgSrc}
+                        alt={`Ảnh lời giải Câu ${q.order}${getExplanationImages(q).length > 1 ? ` (${imgIdx + 1})` : ''}`}
+                        referrerPolicy="no-referrer"
+                        onClick={() => setZoomedImageUrl(imgSrc)}
+                        className="max-h-72 w-auto max-w-full rounded-lg border border-slate-200 bg-white object-contain cursor-zoom-in"
+                      />
+                    </div>
+                  ))}
                 </div>
               )}
             </div>

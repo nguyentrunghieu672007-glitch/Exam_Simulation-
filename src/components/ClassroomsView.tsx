@@ -30,6 +30,10 @@ import {
 } from 'lucide-react';
 import { formatFirestoreUiError, isUserAdmin } from '../firebase';
 import { AdminExamDetailModal } from './AdminExamDetailModal';
+import {
+  getExplanationImages,
+  getQuestionImages,
+} from '../utils/questionImages';
 import { MathText } from './MathText';
 import { ScoreProgressChart } from './ScoreProgressChart';
 import {
@@ -2586,13 +2590,18 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                                 <MathText text={q.stem} />
                               </div>
 
-                              {q.imageUrl && (
-                                <img
-                                  src={q.imageUrl}
-                                  alt={`Hình câu ${q.order}`}
-                                  referrerPolicy="no-referrer"
-                                  className="max-h-56 w-auto rounded-lg border border-slate-200 object-contain"
-                                />
+                              {getQuestionImages(q).length > 0 && (
+                                <div className="flex flex-col gap-2">
+                                  {getQuestionImages(q).map((imgSrc, imgIdx) => (
+                                    <img
+                                      key={`${q.id}_clsq_${imgIdx}`}
+                                      src={imgSrc}
+                                      alt={`Hình câu ${q.order} (${imgIdx + 1})`}
+                                      referrerPolicy="no-referrer"
+                                      className="max-h-56 w-auto rounded-lg border border-slate-200 object-contain"
+                                    />
+                                  ))}
+                                </div>
                               )}
 
                               {q.type === 'mcq' && (
@@ -2747,20 +2756,25 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                                 </div>
                               )}
 
-                              {(q.explanation?.trim() || q.explanationImageUrl) && (
+                              {(q.explanation?.trim() || getExplanationImages(q).length > 0) && (
                                 <div className="p-3 rounded-lg bg-blue-50/70 border border-blue-100 text-xs sm:text-sm text-slate-800 space-y-2">
                                   <div className="font-semibold text-blue-900 flex items-center gap-1.5">
                                     <BookOpen className="w-3.5 h-3.5" />
                                     Lời giải tham khảo
                                   </div>
                                   {q.explanation?.trim() && <MathText text={q.explanation} />}
-                                  {q.explanationImageUrl && (
-                                    <img
-                                      src={q.explanationImageUrl}
-                                      alt={`Ảnh lời giải Câu ${q.order}`}
-                                      referrerPolicy="no-referrer"
-                                      className="max-h-56 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
-                                    />
+                                  {getExplanationImages(q).length > 0 && (
+                                    <div className="flex flex-col gap-2">
+                                      {getExplanationImages(q).map((imgSrc, imgIdx) => (
+                                        <img
+                                          key={`${q.id}_clsexp_${imgIdx}`}
+                                          src={imgSrc}
+                                          alt={`Ảnh lời giải Câu ${q.order} (${imgIdx + 1})`}
+                                          referrerPolicy="no-referrer"
+                                          className="max-h-56 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
+                                        />
+                                      ))}
+                                    </div>
                                   )}
                                 </div>
                               )}
@@ -3058,13 +3072,18 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                               <MathText text={q.stem} />
                             </div>
 
-                            {q.imageUrl && (
-                              <img
-                                src={q.imageUrl}
-                                alt={`Hình câu ${q.order}`}
-                                referrerPolicy="no-referrer"
-                                className="max-h-56 w-auto rounded-lg border border-slate-200 object-contain"
-                              />
+                            {getQuestionImages(q).length > 0 && (
+                              <div className="flex flex-col gap-2">
+                                {getQuestionImages(q).map((imgSrc, imgIdx) => (
+                                  <img
+                                    key={`${q.id}_clsaq_${imgIdx}`}
+                                    src={imgSrc}
+                                    alt={`Hình câu ${q.order} (${imgIdx + 1})`}
+                                    referrerPolicy="no-referrer"
+                                    className="max-h-56 w-auto rounded-lg border border-slate-200 object-contain"
+                                  />
+                                ))}
+                              </div>
                             )}
 
                             {q.type === 'mcq' && (
@@ -3144,20 +3163,25 @@ export const ClassroomsView: React.FC<ClassroomsViewProps> = ({
                               </div>
                             )}
 
-                            {(q.explanation?.trim() || q.explanationImageUrl) && (
+                            {(q.explanation?.trim() || getExplanationImages(q).length > 0) && (
                               <div className="p-3 rounded-lg bg-blue-50/70 border border-blue-100 text-xs sm:text-sm text-slate-800 space-y-2">
                                 <div className="font-semibold text-blue-900 flex items-center gap-1.5">
                                   <BookOpen className="w-3.5 h-3.5" />
                                   Lời giải tham khảo
                                 </div>
                                 {q.explanation?.trim() && <MathText text={q.explanation} />}
-                                {q.explanationImageUrl && (
-                                  <img
-                                    src={q.explanationImageUrl}
-                                    alt={`Ảnh lời giải Câu ${q.order}`}
-                                    referrerPolicy="no-referrer"
-                                    className="max-h-56 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
-                                  />
+                                {getExplanationImages(q).length > 0 && (
+                                  <div className="flex flex-col gap-2">
+                                    {getExplanationImages(q).map((imgSrc, imgIdx) => (
+                                      <img
+                                        key={`${q.id}_clsaexp_${imgIdx}`}
+                                        src={imgSrc}
+                                        alt={`Ảnh lời giải Câu ${q.order} (${imgIdx + 1})`}
+                                        referrerPolicy="no-referrer"
+                                        className="max-h-56 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
+                                      />
+                                    ))}
+                                  </div>
                                 )}
                               </div>
                             )}

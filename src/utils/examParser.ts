@@ -1083,7 +1083,10 @@ export async function cropFigureFromPage(
   return canvas.toDataURL('image/jpeg', 0.88);
 }
 
-export async function compressQuestionImage(file: File): Promise<string> {
+export async function compressQuestionImage(
+  file: File,
+  maxChars = 340000,
+): Promise<string> {
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
@@ -1091,8 +1094,8 @@ export async function compressQuestionImage(file: File): Promise<string> {
     reader.readAsDataURL(file);
   });
   const img = await loadImage(dataUrl);
-  let maxDim = 840;
-  for (const quality of [0.86, 0.72, 0.58]) {
+  let maxDim = maxChars <= 180000 ? 740 : 840;
+  for (const quality of [0.86, 0.72, 0.58, 0.46]) {
     const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(img.width * scale));
@@ -1103,10 +1106,10 @@ export async function compressQuestionImage(file: File): Promise<string> {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
     const out = canvas.toDataURL('image/jpeg', quality);
-    if (out.length <= 340000) return out;
+    if (out.length <= maxChars) return out;
     maxDim = Math.round(maxDim * 0.8);
   }
-  const fallbackScale = Math.min(1, 560 / Math.max(img.width, img.height));
+  const fallbackScale = Math.min(1, 520 / Math.max(img.width, img.height));
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(img.width * fallbackScale));
   canvas.height = Math.max(1, Math.round(img.height * fallbackScale));
@@ -1115,7 +1118,7 @@ export async function compressQuestionImage(file: File): Promise<string> {
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL('image/jpeg', 0.5);
+  return canvas.toDataURL('image/jpeg', 0.44);
 }
 
 /**

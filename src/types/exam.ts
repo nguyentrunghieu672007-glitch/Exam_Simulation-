@@ -30,6 +30,7 @@ export interface ExamQuestion {
   type: QuestionType;
   stem: string;
   imageUrl?: string;
+  imageUrls?: string[];
   figurePageIndex?: number;
   figureBox?: FigureBox;
   options: McqOption[];
@@ -38,6 +39,7 @@ export interface ExamQuestion {
   shortAnswer?: string;
   explanation?: string;
   explanationImageUrl?: string;
+  explanationImageUrls?: string[];
   points: number;
   topic?: string;
   sourceBankId?: string;
@@ -301,12 +303,14 @@ export interface AdminWrongQuestionDetail {
   type: QuestionType;
   stem: string;
   imageUrl?: string;
+  imageUrls?: string[];
   options: McqOption[];
   correctOption?: string;
   statements: TrueFalseStatement[];
   shortAnswer?: string;
   explanation?: string;
   explanationImageUrl?: string;
+  explanationImageUrls?: string[];
   topic?: string;
   studentAnswerSummary: string;
   correctAnswerSummary: string;

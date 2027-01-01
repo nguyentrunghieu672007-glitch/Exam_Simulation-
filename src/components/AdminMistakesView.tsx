@@ -32,6 +32,10 @@ import type {
   StudentAnswersMap,
 } from '../types/exam';
 import { gradeExam, normalizeShortAnswer, resolveExamFormat } from '../utils/examParser';
+import {
+  getExplanationImages,
+  getQuestionImages,
+} from '../utils/questionImages';
 import { MathText } from './MathText';
 
 interface AdminMistakesViewProps {
@@ -1035,13 +1039,18 @@ export const AdminMistakesView: React.FC<AdminMistakesViewProps> = ({
                             <MathText text={q.stem} />
                           </div>
 
-                          {q.imageUrl && (
-                            <img
-                              src={q.imageUrl}
-                              alt={`Hình câu ${q.order}`}
-                              referrerPolicy="no-referrer"
-                              className="max-h-52 w-auto rounded-lg border border-slate-200 object-contain"
-                            />
+                          {getQuestionImages(q).length > 0 && (
+                            <div className="flex flex-col gap-2">
+                              {getQuestionImages(q).map((imgSrc, imgIdx) => (
+                                <img
+                                  key={`${q.id}_mq_${imgIdx}`}
+                                  src={imgSrc}
+                                  alt={`Hình câu ${q.order} (${imgIdx + 1})`}
+                                  referrerPolicy="no-referrer"
+                                  className="max-h-52 w-auto rounded-lg border border-slate-200 object-contain"
+                                />
+                              ))}
+                            </div>
                           )}
 
                           <QuestionChoiceBreakdown
@@ -1055,7 +1064,7 @@ export const AdminMistakesView: React.FC<AdminMistakesViewProps> = ({
                             fallbackCorrectSummary=""
                           />
 
-                          {(q.explanation?.trim() || q.explanationImageUrl) && (
+                          {(q.explanation?.trim() || getExplanationImages(q).length > 0) && (
                             <div className="pt-1">
                               <button
                                 type="button"
@@ -1068,13 +1077,18 @@ export const AdminMistakesView: React.FC<AdminMistakesViewProps> = ({
                               {showExp && (
                                 <div className="mt-2 p-3 rounded-lg bg-blue-50/50 border border-blue-200 space-y-2 text-xs sm:text-sm text-slate-800">
                                   {q.explanation?.trim() && <MathText text={q.explanation} />}
-                                  {q.explanationImageUrl && (
-                                    <img
-                                      src={q.explanationImageUrl}
-                                      alt={`Lời giải câu ${q.order}`}
-                                      referrerPolicy="no-referrer"
-                                      className="max-h-56 w-auto rounded border border-slate-200 object-contain"
-                                    />
+                                  {getExplanationImages(q).length > 0 && (
+                                    <div className="flex flex-col gap-2">
+                                      {getExplanationImages(q).map((imgSrc, imgIdx) => (
+                                        <img
+                                          key={`${q.id}_mexp_${imgIdx}`}
+                                          src={imgSrc}
+                                          alt={`Lời giải câu ${q.order} (${imgIdx + 1})`}
+                                          referrerPolicy="no-referrer"
+                                          className="max-h-56 w-auto rounded border border-slate-200 object-contain"
+                                        />
+                                      ))}
+                                    </div>
                                   )}
                                 </div>
                               )}
@@ -1129,13 +1143,18 @@ export const AdminMistakesView: React.FC<AdminMistakesViewProps> = ({
                     <MathText text={agg.detail.stem} />
                   </div>
 
-                  {agg.detail.imageUrl && (
-                    <img
-                      src={agg.detail.imageUrl}
-                      alt={`Hình câu ${agg.detail.order}`}
-                      referrerPolicy="no-referrer"
-                      className="max-h-52 w-auto rounded-lg border border-slate-200 object-contain"
-                    />
+                  {getQuestionImages(agg.detail).length > 0 && (
+                    <div className="flex flex-col gap-2">
+                      {getQuestionImages(agg.detail).map((imgSrc, imgIdx) => (
+                        <img
+                          key={`${agg.detail.questionId}_aggq_${imgIdx}`}
+                          src={imgSrc}
+                          alt={`Hình câu ${agg.detail.order} (${imgIdx + 1})`}
+                          referrerPolicy="no-referrer"
+                          className="max-h-52 w-auto rounded-lg border border-slate-200 object-contain"
+                        />
+                      ))}
+                    </div>
                   )}
 
                   <div className="p-3 rounded-lg bg-emerald-50/70 border border-emerald-200 text-xs sm:text-sm text-emerald-950">
@@ -1176,7 +1195,8 @@ export const AdminMistakesView: React.FC<AdminMistakesViewProps> = ({
                     </div>
                   </div>
 
-                  {(agg.detail.explanation?.trim() || agg.detail.explanationImageUrl) && (
+                  {(agg.detail.explanation?.trim() ||
+                    getExplanationImages(agg.detail).length > 0) && (
                     <div>
                       <button
                         type="button"
@@ -1191,13 +1211,18 @@ export const AdminMistakesView: React.FC<AdminMistakesViewProps> = ({
                           {agg.detail.explanation?.trim() && (
                             <MathText text={agg.detail.explanation} />
                           )}
-                          {agg.detail.explanationImageUrl && (
-                            <img
-                              src={agg.detail.explanationImageUrl}
-                              alt={`Lời giải câu ${agg.detail.order}`}
-                              referrerPolicy="no-referrer"
-                              className="max-h-56 w-auto rounded border border-slate-200 object-contain"
-                            />
+                          {getExplanationImages(agg.detail).length > 0 && (
+                            <div className="flex flex-col gap-2">
+                              {getExplanationImages(agg.detail).map((imgSrc, imgIdx) => (
+                                <img
+                                  key={`${agg.detail.questionId}_aggexp_${imgIdx}`}
+                                  src={imgSrc}
+                                  alt={`Lời giải câu ${agg.detail.order} (${imgIdx + 1})`}
+                                  referrerPolicy="no-referrer"
+                                  className="max-h-56 w-auto rounded border border-slate-200 object-contain"
+                                />
+                              ))}
+                            </div>
                           )}
                         </div>
                       )}
@@ -1268,13 +1293,18 @@ const WrongDetailCard: React.FC<WrongDetailCardProps> = ({
         <MathText text={detail.stem} />
       </div>
 
-      {detail.imageUrl && (
-        <img
-          src={detail.imageUrl}
-          alt={`Hình câu ${detail.order}`}
-          referrerPolicy="no-referrer"
-          className="max-h-56 w-auto rounded-lg border border-slate-200 bg-white object-contain"
-        />
+      {getQuestionImages(detail).length > 0 && (
+        <div className="flex flex-col gap-2">
+          {getQuestionImages(detail).map((imgSrc, imgIdx) => (
+            <img
+              key={`${detail.questionId}_detq_${imgIdx}`}
+              src={imgSrc}
+              alt={`Hình câu ${detail.order} (${imgIdx + 1})`}
+              referrerPolicy="no-referrer"
+              className="max-h-56 w-auto rounded-lg border border-slate-200 bg-white object-contain"
+            />
+          ))}
+        </div>
       )}
 
       <QuestionChoiceBreakdown
@@ -1288,7 +1318,7 @@ const WrongDetailCard: React.FC<WrongDetailCardProps> = ({
         fallbackCorrectSummary={detail.correctAnswerSummary}
       />
 
-      {(detail.explanation?.trim() || detail.explanationImageUrl) && (
+      {(detail.explanation?.trim() || getExplanationImages(detail).length > 0) && (
         <div className="pt-1">
           <button
             type="button"
@@ -1302,13 +1332,18 @@ const WrongDetailCard: React.FC<WrongDetailCardProps> = ({
           {showExplanation && (
             <div className="mt-2 p-3.5 rounded-lg bg-blue-50/50 border border-blue-200 space-y-2 text-xs sm:text-sm text-slate-800">
               {detail.explanation?.trim() && <MathText text={detail.explanation} />}
-              {detail.explanationImageUrl && (
-                <img
-                  src={detail.explanationImageUrl}
-                  alt={`Lời giải câu ${detail.order}`}
-                  referrerPolicy="no-referrer"
-                  className="max-h-56 w-auto rounded border border-slate-200 bg-white object-contain"
-                />
+              {getExplanationImages(detail).length > 0 && (
+                <div className="flex flex-col gap-2">
+                  {getExplanationImages(detail).map((imgSrc, imgIdx) => (
+                    <img
+                      key={`${detail.questionId}_detexp_${imgIdx}`}
+                      src={imgSrc}
+                      alt={`Lời giải câu ${detail.order} (${imgIdx + 1})`}
+                      referrerPolicy="no-referrer"
+                      className="max-h-56 w-auto rounded border border-slate-200 bg-white object-contain"
+                    />
+                  ))}
+                </div>
               )}
             </div>
           )}

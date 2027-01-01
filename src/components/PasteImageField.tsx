@@ -1,52 +1,122 @@
 import React, { useState } from 'react';
-import { ClipboardPaste, ImagePlus, Loader2, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ClipboardPaste, ImagePlus, Loader2, Trash2, X } from 'lucide-react';
 import { compressOptionImage, compressQuestionImage } from '../utils/examParser';
+import {
+  MAX_IMAGES_PER_FIELD,
+  MAX_MULTI_IMAGE_ITEM_CHARS,
+  MAX_SINGLE_IMAGE_CHARS,
+} from '../utils/questionImages';
 
 interface PasteImageFieldProps {
   label: string;
   value?: string;
-  onChange: (nextUrl: string) => void;
+  values?: string[];
+  onChange?: (nextUrl: string) => void;
+  onChangeMany?: (nextUrls: string[]) => void;
+  maxImages?: number;
   onError?: (msg: string) => void;
   placeholderHint?: string;
   compact?: boolean;
 }
 
-export function extractPastedImageFile(e: React.ClipboardEvent): File | null {
+export function extractPastedImageFiles(e: React.ClipboardEvent): File[] {
+  const files: File[] = [];
   const items = e.clipboardData?.items;
-  if (!items) return null;
-  for (const item of Array.from(items)) {
-    if (item.type.startsWith('image/')) {
-      const file = item.getAsFile();
-      if (file) return file;
+  if (items) {
+    for (const item of Array.from(items)) {
+      if (item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) files.push(file);
+      }
     }
   }
-  return null;
+  if (files.length === 0 && e.clipboardData?.files) {
+    for (const file of Array.from(e.clipboardData.files)) {
+      if (file.type.startsWith('image/')) files.push(file);
+    }
+  }
+  return files;
+}
+
+export function extractPastedImageFile(e: React.ClipboardEvent): File | null {
+  return extractPastedImageFiles(e)[0] ?? null;
 }
 
 export const PasteImageField: React.FC<PasteImageFieldProps> = ({
   label,
   value,
+  values,
   onChange,
+  onChangeMany,
+  maxImages = MAX_IMAGES_PER_FIELD,
   onError,
-  placeholderHint = 'Bấm vào khung này và nhấn Ctrl+V (hoặc Cmd+V) để dán ảnh, kéo thả ảnh, hoặc chọn tệp ảnh',
+  placeholderHint = 'Bấm vào khung này và nhấn Ctrl+V (hoặc Cmd+V) để dán nhiều ảnh, kéo thả ảnh, hoặc chọn nhiều tệp ảnh',
   compact = false,
 }) => {
   const [processing, setProcessing] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [localHint, setLocalHint] = useState<string | null>(null);
 
-  const processFile = async (file: File) => {
-    if (!file.type.startsWith('image/')) {
+  const isMulti = typeof onChangeMany === 'function';
+  const currentImages = isMulti
+    ? (values ?? (value ? [value] : [])).filter(Boolean)
+    : value
+      ? [value]
+      : [];
+
+  const processFiles = async (rawFiles: File[]) => {
+    const validFiles = rawFiles.filter((f) => f.type.startsWith('image/'));
+    if (validFiles.length === 0) {
       const msg = 'Vui lòng chọn hoặc dán tệp hình ảnh hợp lệ (PNG, JPG, WEBP...).';
       setLocalHint(msg);
       onError?.(msg);
       return;
     }
+
+    if (isMulti && onChangeMany) {
+      const remainingSlots = maxImages - currentImages.length;
+      if (remainingSlots <= 0) {
+        const msg = `Mỗi mục chỉ hỗ trợ tối đa ${maxImages} ảnh để đảm bảo lưu đề ổn định.`;
+        setLocalHint(msg);
+        onError?.(msg);
+        return;
+      }
+
+      const toProcess = validFiles.slice(0, remainingSlots);
+      if (validFiles.length > remainingSlots) {
+        setLocalHint(`Chỉ thêm được ${remainingSlots} ảnh nữa (tối đa ${maxImages} ảnh/mục).`);
+      } else {
+        setLocalHint(null);
+      }
+
+      setProcessing(true);
+      try {
+        const targetMax =
+          currentImages.length + toProcess.length >= 2
+            ? MAX_MULTI_IMAGE_ITEM_CHARS
+            : MAX_SINGLE_IMAGE_CHARS;
+        const nextCompressed: string[] = [];
+        for (const f of toProcess) {
+          const compressed = await compressQuestionImage(f, targetMax);
+          nextCompressed.push(compressed);
+        }
+        onChangeMany([...currentImages, ...nextCompressed]);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Không thể xử lý hình ảnh đã dán.';
+        setLocalHint(msg);
+        onError?.(msg);
+      } finally {
+        setProcessing(false);
+      }
+      return;
+    }
+
+    // Single-image backwards compatible path
     setProcessing(true);
     setLocalHint(null);
     try {
-      const compressed = await compressQuestionImage(file);
-      onChange(compressed);
+      const compressed = await compressQuestionImage(validFiles[0]);
+      onChange?.(compressed);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Không thể xử lý hình ảnh đã dán.';
       setLocalHint(msg);
@@ -57,20 +127,20 @@ export const PasteImageField: React.FC<PasteImageFieldProps> = ({
   };
 
   const handlePaste = (e: React.ClipboardEvent) => {
-    const file = extractPastedImageFile(e);
-    if (!file) return;
+    const files = extractPastedImageFiles(e);
+    if (files.length === 0) return;
     e.preventDefault();
     e.stopPropagation();
-    void processFile(file);
+    void processFiles(files);
   };
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
     setIsDragOver(false);
-    const file = e.dataTransfer?.files?.[0];
-    if (file) {
-      void processFile(file);
+    const files = Array.from(e.dataTransfer?.files || []);
+    if (files.length > 0) {
+      void processFiles(isMulti ? files : [files[0]]);
     }
   };
 
@@ -82,19 +152,48 @@ export const PasteImageField: React.FC<PasteImageFieldProps> = ({
     }
     try {
       const clipboardItems = await navigator.clipboard.read();
+      const foundFiles: File[] = [];
+      let idx = 0;
       for (const item of clipboardItems) {
         const imageType = item.types.find((t) => t.startsWith('image/'));
         if (imageType) {
           const blob = await item.getType(imageType);
           const ext = imageType.split('/')[1] || 'png';
-          const file = new File([blob], `pasted.${ext}`, { type: imageType });
-          await processFile(file);
-          return;
+          foundFiles.push(new File([blob], `pasted_${idx++}.${ext}`, { type: imageType }));
         }
+      }
+      if (foundFiles.length > 0) {
+        await processFiles(isMulti ? foundFiles : [foundFiles[0]]);
+        return;
       }
       setLocalHint('Clipboard hiện chưa có hình ảnh. Hãy chụp/copy ảnh rồi nhấn Ctrl+V vào khung.');
     } catch {
       setLocalHint('Hãy bấm vào khung này rồi nhấn Ctrl+V (hoặc Cmd+V) để dán ảnh trực tiếp.');
+    }
+  };
+
+  const handleRemoveAt = (idx: number) => {
+    if (isMulti && onChangeMany) {
+      onChangeMany(currentImages.filter((_, i) => i !== idx));
+    } else {
+      onChange?.('');
+    }
+  };
+
+  const handleMove = (idx: number, dir: -1 | 1) => {
+    if (!isMulti || !onChangeMany) return;
+    const target = idx + dir;
+    if (target < 0 || target >= currentImages.length) return;
+    const next = [...currentImages];
+    [next[idx], next[target]] = [next[target], next[idx]];
+    onChangeMany(next);
+  };
+
+  const handleClearAll = () => {
+    if (isMulti && onChangeMany) {
+      onChangeMany([]);
+    } else {
+      onChange?.('');
     }
   };
 
@@ -118,64 +217,130 @@ export const PasteImageField: React.FC<PasteImageFieldProps> = ({
         <span className="text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5">
           <ImagePlus className="w-3.5 h-3.5 text-blue-700 shrink-0" />
           <span>{label}</span>
+          {isMulti && currentImages.length > 0 && (
+            <span className="text-[11px] font-medium text-blue-700 tabular-nums">
+              ({currentImages.length}/{maxImages} ảnh)
+            </span>
+          )}
         </span>
 
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            disabled={processing}
+            disabled={processing || (isMulti && currentImages.length >= maxImages)}
             onClick={() => void handleClipboardButtonClick()}
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-blue-200 bg-blue-50 text-xs font-medium text-blue-800 hover:bg-blue-100 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
           >
             <ClipboardPaste className="w-3.5 h-3.5" />
-            <span>Dán ảnh (Ctrl+V)</span>
+            <span>{isMulti && currentImages.length > 0 ? 'Dán thêm ảnh' : 'Dán ảnh (Ctrl+V)'}</span>
           </button>
 
           <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer transition-colors whitespace-nowrap shrink-0">
             <ImagePlus className="w-3.5 h-3.5 text-blue-700" />
-            <span>{value ? 'Đổi ảnh' : 'Chọn ảnh'}</span>
+            <span>
+              {isMulti
+                ? currentImages.length > 0
+                  ? 'Thêm ảnh'
+                  : 'Chọn ảnh'
+                : currentImages.length > 0
+                  ? 'Đổi ảnh'
+                  : 'Chọn ảnh'}
+            </span>
             <input
               type="file"
               accept="image/*"
+              multiple={isMulti}
               onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) void processFile(f);
+                const files = Array.from(e.target.files || []);
+                if (files.length > 0) void processFiles(isMulti ? files : [files[0]]);
                 e.target.value = '';
               }}
               className="hidden"
             />
           </label>
 
-          {value && (
+          {currentImages.length > 0 && (
             <button
               type="button"
-              onClick={() => onChange('')}
+              onClick={handleClearAll}
               className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-red-200 bg-white text-xs font-medium text-red-600 hover:bg-red-50 transition-colors whitespace-nowrap shrink-0"
-              title="Xóa ảnh này"
+              title={currentImages.length > 1 ? 'Xóa tất cả ảnh' : 'Xóa ảnh này'}
             >
               <Trash2 className="w-3.5 h-3.5" />
-              <span>Xóa ảnh</span>
+              <span>{currentImages.length > 1 ? 'Xóa tất cả' : 'Xóa ảnh'}</span>
             </button>
           )}
         </div>
       </div>
 
-      {processing ? (
-        <div className="flex items-center gap-2 text-xs text-blue-700 py-2">
+      {processing && (
+        <div className="flex items-center gap-2 text-xs text-blue-700 py-1.5">
           <Loader2 className="w-4 h-4 animate-spin" />
           <span>Đang nén và đính kèm hình ảnh...</span>
         </div>
-      ) : value ? (
-        <div className="bg-white border border-slate-200 rounded-md p-2 inline-block max-w-full">
-          <img
-            src={value}
-            alt={label}
-            className={`${compact ? 'max-h-36' : 'max-h-48'} w-auto max-w-full object-contain rounded`}
-          />
-        </div>
-      ) : (
-        <p className="text-[11px] text-slate-500 leading-relaxed">{placeholderHint}</p>
       )}
+
+      {currentImages.length > 0 ? (
+        <div className="space-y-2">
+          <div className="flex flex-wrap gap-2.5">
+            {currentImages.map((imgUrl, idx) => (
+              <div
+                key={`${idx}_${imgUrl.slice(-16)}`}
+                className="relative bg-white border border-slate-200 rounded-md p-1.5 max-w-full flex flex-col gap-1.5"
+              >
+                <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500 font-medium">
+                  <span>Ảnh {idx + 1}</span>
+                  <div className="flex items-center gap-0.5">
+                    {isMulti && currentImages.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => handleMove(idx, -1)}
+                          title="Chuyển sang trái"
+                          className="p-0.5 rounded hover:bg-slate-100 text-slate-600 disabled:opacity-30"
+                        >
+                          <ChevronLeft className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === currentImages.length - 1}
+                          onClick={() => handleMove(idx, 1)}
+                          title="Chuyển sang phải"
+                          className="p-0.5 rounded hover:bg-slate-100 text-slate-600 disabled:opacity-30"
+                        >
+                          <ChevronRight className="w-3 h-3" />
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveAt(idx)}
+                      title={`Xóa Ảnh ${idx + 1}`}
+                      className="p-0.5 rounded hover:bg-red-50 text-red-600"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+                <img
+                  src={imgUrl}
+                  alt={`${label} ${idx + 1}`}
+                  referrerPolicy="no-referrer"
+                  className={`${compact ? 'max-h-32' : 'max-h-44'} w-auto max-w-[260px] object-contain rounded`}
+                />
+              </div>
+            ))}
+          </div>
+          {isMulti && currentImages.length < maxImages && (
+            <p className="text-[11px] text-slate-500">
+              Bấm vào khung và nhấn Ctrl+V để dán thêm ảnh tiếp theo (tối đa {maxImages} ảnh).
+            </p>
+          )}
+        </div>
+      ) : !processing ? (
+        <p className="text-[11px] text-slate-500 leading-relaxed">{placeholderHint}</p>
+      ) : null}
 
       {localHint && <p className="text-[11px] text-amber-800 font-medium">{localHint}</p>}
     </div>

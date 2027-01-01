@@ -75,6 +75,13 @@ import {
   parseLatexExamLocal,
   resolveExamFormat,
 } from '../utils/examParser';
+import {
+  getExplanationImages,
+  getQuestionImages,
+  MAX_IMAGES_PER_FIELD,
+  MAX_MULTI_IMAGE_ITEM_CHARS,
+  MAX_SINGLE_IMAGE_CHARS,
+} from '../utils/questionImages';
 import { AdminExamDetailModal } from './AdminExamDetailModal';
 import {
   ExamAnswerKeyGrid,
@@ -82,7 +89,11 @@ import {
 } from './ExamAnswerKeyModal';
 import { ExamPdfPrintModal } from './ExamPdfPrintModal';
 import { MathText } from './MathText';
-import { extractPastedImageFile, OptionImageControl, PasteImageField } from './PasteImageField';
+import {
+  extractPastedImageFiles,
+  OptionImageControl,
+  PasteImageField,
+} from './PasteImageField';
 
 interface AdminExamStudioProps {
   user: User | null;
@@ -480,29 +491,81 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
     });
   };
 
-  const handleAttachQuestionImage = async (qId: string, file: File) => {
-    if (!file.type.startsWith('image/')) {
+  const handleAttachQuestionImages = async (qId: string, files: File[]) => {
+    const valid = files.filter((f) => f.type.startsWith('image/'));
+    if (valid.length === 0) {
       setErrorMsg('Vui lòng chọn tệp hình ảnh hợp lệ (PNG, JPG, WEBP...).');
       return;
     }
-    setErrorMsg(null);
+    const targetQ = questions.find((q) => q.id === qId);
+    const existing = getQuestionImages(targetQ);
+    const remaining = MAX_IMAGES_PER_FIELD - existing.length;
+    if (remaining <= 0) {
+      setErrorMsg(`Mỗi câu hỏi hỗ trợ tối đa ${MAX_IMAGES_PER_FIELD} ảnh.`);
+      return;
+    }
+    const toProcess = valid.slice(0, remaining);
+    setErrorMsg(
+      valid.length > remaining
+        ? `Chỉ thêm được ${remaining} ảnh nữa (tối đa ${MAX_IMAGES_PER_FIELD} ảnh/câu).`
+        : null,
+    );
     try {
-      const compressed = await compressQuestionImage(file);
-      updateQuestion(qId, (cur) => ({ ...cur, imageUrl: compressed }));
+      const targetMax =
+        existing.length + toProcess.length >= 2
+          ? MAX_MULTI_IMAGE_ITEM_CHARS
+          : MAX_SINGLE_IMAGE_CHARS;
+      const nextCompressed: string[] = [];
+      for (const f of toProcess) {
+        nextCompressed.push(await compressQuestionImage(f, targetMax));
+      }
+      updateQuestion(qId, (cur) => {
+        const curList = getQuestionImages(cur);
+        const merged = [...curList, ...nextCompressed].slice(0, MAX_IMAGES_PER_FIELD);
+        return { ...cur, imageUrl: merged[0] || '', imageUrls: merged };
+      });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Không thể chèn ảnh cho câu hỏi.');
     }
   };
 
-  const handleAttachExplanationImage = async (qId: string, file: File) => {
-    if (!file.type.startsWith('image/')) {
+  const handleAttachExplanationImages = async (qId: string, files: File[]) => {
+    const valid = files.filter((f) => f.type.startsWith('image/'));
+    if (valid.length === 0) {
       setErrorMsg('Vui lòng chọn tệp hình ảnh hợp lệ (PNG, JPG, WEBP...).');
       return;
     }
-    setErrorMsg(null);
+    const targetQ = questions.find((q) => q.id === qId);
+    const existing = getExplanationImages(targetQ);
+    const remaining = MAX_IMAGES_PER_FIELD - existing.length;
+    if (remaining <= 0) {
+      setErrorMsg(`Mỗi lời giải hỗ trợ tối đa ${MAX_IMAGES_PER_FIELD} ảnh.`);
+      return;
+    }
+    const toProcess = valid.slice(0, remaining);
+    setErrorMsg(
+      valid.length > remaining
+        ? `Chỉ thêm được ${remaining} ảnh nữa (tối đa ${MAX_IMAGES_PER_FIELD} ảnh/lời giải).`
+        : null,
+    );
     try {
-      const compressed = await compressQuestionImage(file);
-      updateQuestion(qId, (cur) => ({ ...cur, explanationImageUrl: compressed }));
+      const targetMax =
+        existing.length + toProcess.length >= 2
+          ? MAX_MULTI_IMAGE_ITEM_CHARS
+          : MAX_SINGLE_IMAGE_CHARS;
+      const nextCompressed: string[] = [];
+      for (const f of toProcess) {
+        nextCompressed.push(await compressQuestionImage(f, targetMax));
+      }
+      updateQuestion(qId, (cur) => {
+        const curList = getExplanationImages(cur);
+        const merged = [...curList, ...nextCompressed].slice(0, MAX_IMAGES_PER_FIELD);
+        return {
+          ...cur,
+          explanationImageUrl: merged[0] || '',
+          explanationImageUrls: merged,
+        };
+      });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Không thể chèn ảnh cho lời giải.');
     }
@@ -955,14 +1018,15 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
 
   const getQuestionIssues = (q: ExamQuestion): string[] => {
     const issues: string[] = [];
-    if (!q.stem.trim() && !q.imageUrl) issues.push('Thiếu đề bài hoặc ảnh câu hỏi');
+    const hasQImg = getQuestionImages(q).length > 0;
+    if (!q.stem.trim() && !hasQImg) issues.push('Thiếu đề bài hoặc ảnh câu hỏi');
     if (q.type === 'mcq') {
-      if (!q.imageUrl && q.options.some((o) => !o.text.trim() && !o.imageUrl)) {
+      if (!hasQImg && q.options.some((o) => !o.text.trim() && !o.imageUrl)) {
         issues.push('Thiếu nội dung đáp án A/B/C/D');
       }
       if (!q.correctOption) issues.push('Chưa chọn đáp án đúng');
     } else if (q.type === 'true_false') {
-      if (q.statements.length !== 4 || (!q.imageUrl && q.statements.some((s) => !s.text.trim()))) {
+      if (q.statements.length !== 4 || (!hasQImg && q.statements.some((s) => !s.text.trim()))) {
         issues.push('Đúng/Sai phải đủ 4 mệnh đề a, b, c, d');
       }
     } else if (q.type === 'short_answer') {
@@ -987,16 +1051,19 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
 
   const solvedCount = useMemo(
     () =>
-      questions.filter((q) => Boolean(q.explanation?.trim() || q.explanationImageUrl)).length,
+      questions.filter((q) =>
+        Boolean(q.explanation?.trim() || getExplanationImages(q).length > 0),
+      ).length,
     [questions],
   );
 
   const handleAutoFilterBroken = () => {
     const removed: string[] = [];
     const kept = questions.filter((q) => {
+      const hasQImg = getQuestionImages(q).length > 0;
       const broken =
-        (!q.stem.trim() && !q.imageUrl) ||
-        (q.type === 'mcq' && !q.imageUrl && q.options.every((o) => !o.text.trim() && !o.imageUrl));
+        (!q.stem.trim() && !hasQImg) ||
+        (q.type === 'mcq' && !hasQImg && q.options.every((o) => !o.text.trim() && !o.imageUrl));
       if (broken) {
         removed.push(`Tự lọc bỏ câu ${q.order}: thiếu nội dung hợp lệ`);
         return false;
@@ -1304,7 +1371,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
       return q.statements.map((s) => `${s.id}:${s.isTrue ? 'Đ' : 'S'}`).join(' · ');
     }
     if (q.type === 'essay') {
-      return q.explanation?.trim() || q.explanationImageUrl
+      return q.explanation?.trim() || getExplanationImages(q).length > 0
         ? `Tự luận (${q.points}đ) · Đã có HD`
         : `Tự luận (${q.points}đ)`;
     }
@@ -2270,7 +2337,9 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                 Điều hướng &amp; đáp án:
               </span>
               {filteredQuestions.map((q) => {
-                const hasSol = Boolean(q.explanation?.trim() || q.explanationImageUrl);
+                const hasSol = Boolean(
+                  q.explanation?.trim() || getExplanationImages(q).length > 0,
+                );
                 const hasIssue = getQuestionIssues(q).length > 0;
                 const compactAns = formatCompactAnswerKey(q, true);
                 return (
@@ -2353,11 +2422,15 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
 
                   <PasteImageField
                     label="Ảnh câu hỏi (nếu có)"
-                    value={q.imageUrl}
+                    values={getQuestionImages(q)}
                     compact
                     onError={(msg) => setErrorMsg(msg)}
-                    onChange={(url) =>
-                      updateQuestion(q.id, (cur) => ({ ...cur, imageUrl: url }))
+                    onChangeMany={(urls) =>
+                      updateQuestion(q.id, (cur) => ({
+                        ...cur,
+                        imageUrl: urls[0] || '',
+                        imageUrls: urls,
+                      }))
                     }
                   />
                 </div>
@@ -2368,7 +2441,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                     <label className="text-xs font-semibold text-slate-800">
                       Lời giải toán theo form LaTeX — Câu {q.order}
                     </label>
-                    {(q.explanation?.trim() || q.explanationImageUrl) && (
+                    {(q.explanation?.trim() || getExplanationImages(q).length > 0) && (
                       <button
                         type="button"
                         onClick={() =>
@@ -2376,6 +2449,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                             ...cur,
                             explanation: '',
                             explanationImageUrl: '',
+                            explanationImageUrls: [],
                           }))
                         }
                         className="text-xs font-medium text-slate-500 hover:text-red-600"
@@ -2408,27 +2482,28 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                       }))
                     }
                     onPaste={(e) => {
-                      const file = extractPastedImageFile(e);
-                      if (file) {
+                      const files = extractPastedImageFiles(e);
+                      if (files.length > 0) {
                         e.preventDefault();
                         e.stopPropagation();
-                        void handleAttachExplanationImage(q.id, file);
+                        void handleAttachExplanationImages(q.id, files);
                       }
                     }}
                     rows={4}
-                    placeholder={`Nhập lời giải LaTeX cho Câu ${q.order} hoặc nhấn Ctrl+V để dán ảnh lời giải...`}
+                    placeholder={`Nhập lời giải LaTeX cho Câu ${q.order} hoặc nhấn Ctrl+V để dán nhiều ảnh lời giải...`}
                     className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white font-mono-code text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
 
                   <PasteImageField
                     label="Ảnh đáp án / lời giải chi tiết (nếu có)"
-                    value={q.explanationImageUrl}
+                    values={getExplanationImages(q)}
                     compact
                     onError={(msg) => setErrorMsg(msg)}
-                    onChange={(url) =>
+                    onChangeMany={(urls) =>
                       updateQuestion(q.id, (cur) => ({
                         ...cur,
-                        explanationImageUrl: url,
+                        explanationImageUrl: urls[0] || '',
+                        explanationImageUrls: urls,
                       }))
                     }
                   />
@@ -2439,17 +2514,23 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                     </div>
                     {q.explanation?.trim() ? (
                       <MathText text={q.explanation} />
-                    ) : !q.explanationImageUrl ? (
+                    ) : getExplanationImages(q).length === 0 ? (
                       <span className="text-slate-400 italic">
                         Công thức Toán sẽ hiển thị trực tiếp tại đây khi bạn nhập mã LaTeX ở trên.
                       </span>
                     ) : null}
-                    {q.explanationImageUrl && (
-                      <img
-                        src={q.explanationImageUrl}
-                        alt={`Ảnh lời giải Câu ${q.order}`}
-                        className="max-h-48 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
-                      />
+                    {getExplanationImages(q).length > 0 && (
+                      <div className="flex flex-wrap gap-2">
+                        {getExplanationImages(q).map((imgUrl, idx) => (
+                          <img
+                            key={`${q.id}_solprev_${idx}`}
+                            src={imgUrl}
+                            alt={`Ảnh lời giải Câu ${q.order} (${idx + 1})`}
+                            referrerPolicy="no-referrer"
+                            className="max-h-48 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
+                          />
+                        ))}
+                      </div>
                     )}
                   </div>
                 </div>
@@ -2465,17 +2546,17 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
               const showMathPreview = previewMathIds.includes(q.id);
               const showExplanation =
                 expandedExplanationIds.includes(q.id) ||
-                Boolean(q.explanation?.trim() || q.explanationImageUrl);
+                Boolean(q.explanation?.trim() || getExplanationImages(q).length > 0);
 
               return (
                 <article
                   key={q.id}
                   id={`studio-question-${q.id}`}
                   onPaste={(e) => {
-                    const file = extractPastedImageFile(e);
-                    if (file) {
+                    const files = extractPastedImageFiles(e);
+                    if (files.length > 0) {
                       e.preventDefault();
-                      void handleAttachQuestionImage(q.id, file);
+                      void handleAttachQuestionImages(q.id, files);
                     }
                   }}
                   className={`border rounded-xl p-5 sm:p-6 space-y-4 transition-colors ${
@@ -2597,13 +2678,13 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                           )
                         }
                         className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                          q.explanation?.trim() || q.explanationImageUrl
+                          q.explanation?.trim() || getExplanationImages(q).length > 0
                             ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
                             : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                         }`}
                       >
                         <BookOpen className="w-3.5 h-3.5" />
-                        {q.explanation?.trim() || q.explanationImageUrl
+                        {q.explanation?.trim() || getExplanationImages(q).length > 0
                           ? 'Đã có lời giải'
                           : 'Gắn lời giải & ảnh'}
                       </button>
@@ -2635,15 +2716,15 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                         updateQuestion(q.id, (cur) => ({ ...cur, stem: e.target.value }))
                       }
                       onPaste={(e) => {
-                        const file = extractPastedImageFile(e);
-                        if (file) {
+                        const files = extractPastedImageFiles(e);
+                        if (files.length > 0) {
                           e.preventDefault();
                           e.stopPropagation();
-                          void handleAttachQuestionImage(q.id, file);
+                          void handleAttachQuestionImages(q.id, files);
                         }
                       }}
                       rows={2}
-                      placeholder="Nhập nội dung câu hỏi (hỗ trợ công thức LaTeX $...$ và dán trực tiếp ảnh Ctrl+V)..."
+                      placeholder="Nhập nội dung câu hỏi (hỗ trợ công thức LaTeX $...$ và dán nhiều ảnh Ctrl+V)..."
                       className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 font-mono-code text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
                     />
                   )}
@@ -2651,11 +2732,15 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                   {/* Question Image Paste & Preview */}
                   <PasteImageField
                     label={`Ảnh minh họa câu hỏi ${q.order} (nếu có)`}
-                    value={q.imageUrl}
+                    values={getQuestionImages(q)}
                     compact
                     onError={(msg) => setErrorMsg(msg)}
-                    onChange={(url) =>
-                      updateQuestion(q.id, (cur) => ({ ...cur, imageUrl: url }))
+                    onChangeMany={(urls) =>
+                      updateQuestion(q.id, (cur) => ({
+                        ...cur,
+                        imageUrl: urls[0] || '',
+                        imageUrls: urls,
+                      }))
                     }
                   />
 
@@ -2672,7 +2757,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                             <div
                               key={opt.key}
                               onPaste={(e) => {
-                                const file = extractPastedImageFile(e);
+                                const file = extractPastedImageFiles(e)[0];
                                 if (!file) return;
                                 e.preventDefault();
                                 e.stopPropagation();
@@ -2878,7 +2963,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                           <BookOpen className="w-3.5 h-3.5 text-blue-700" />
                           <span>Lời giải chi tiết theo form LaTeX — Câu {q.order}</span>
                         </div>
-                        {(q.explanation?.trim() || q.explanationImageUrl) && (
+                        {(q.explanation?.trim() || getExplanationImages(q).length > 0) && (
                           <button
                             type="button"
                             onClick={() =>
@@ -2886,6 +2971,7 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                                 ...cur,
                                 explanation: '',
                                 explanationImageUrl: '',
+                                explanationImageUrls: [],
                               }))
                             }
                             className="text-xs font-medium text-slate-500 hover:text-red-600"
@@ -2919,15 +3005,15 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                             }))
                           }
                           onPaste={(e) => {
-                            const file = extractPastedImageFile(e);
-                            if (file) {
+                            const files = extractPastedImageFiles(e);
+                            if (files.length > 0) {
                               e.preventDefault();
                               e.stopPropagation();
-                              void handleAttachExplanationImage(q.id, file);
+                              void handleAttachExplanationImages(q.id, files);
                             }
                           }}
                           rows={3}
-                          placeholder="Nhập lời giải chi tiết bằng LaTeX hoặc nhấn Ctrl+V để dán ảnh lời giải..."
+                          placeholder="Nhập lời giải chi tiết bằng LaTeX hoặc nhấn Ctrl+V để dán nhiều ảnh lời giải..."
                           className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white font-mono-code text-xs sm:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-600"
                         />
 
@@ -2937,30 +3023,37 @@ export const AdminExamStudio: React.FC<AdminExamStudioProps> = ({
                           </div>
                           {q.explanation?.trim() ? (
                             <MathText text={q.explanation} />
-                          ) : !q.explanationImageUrl ? (
+                          ) : getExplanationImages(q).length === 0 ? (
                             <span className="text-slate-400 italic">
                               Nhập mã LaTeX ở bên trái để xem trước công thức hiển thị cho học sinh.
                             </span>
                           ) : null}
-                          {q.explanationImageUrl && (
-                            <img
-                              src={q.explanationImageUrl}
-                              alt={`Ảnh lời giải Câu ${q.order}`}
-                              className="max-h-40 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
-                            />
+                          {getExplanationImages(q).length > 0 && (
+                            <div className="flex flex-wrap gap-2">
+                              {getExplanationImages(q).map((imgUrl, idx) => (
+                                <img
+                                  key={`${q.id}_exp_${idx}`}
+                                  src={imgUrl}
+                                  alt={`Ảnh lời giải Câu ${q.order} (${idx + 1})`}
+                                  referrerPolicy="no-referrer"
+                                  className="max-h-40 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
+                                />
+                              ))}
+                            </div>
                           )}
                         </div>
                       </div>
 
                       <PasteImageField
                         label="Ảnh đáp án / lời giải chi tiết (nếu có)"
-                        value={q.explanationImageUrl}
+                        values={getExplanationImages(q)}
                         compact
                         onError={(msg) => setErrorMsg(msg)}
-                        onChange={(url) =>
+                        onChangeMany={(urls) =>
                           updateQuestion(q.id, (cur) => ({
                             ...cur,
-                            explanationImageUrl: url,
+                            explanationImageUrl: urls[0] || '',
+                            explanationImageUrls: urls,
                           }))
                         }
                       />

@@ -2,13 +2,17 @@ import React, { useMemo, useState } from 'react';
 import { Check, CheckCircle2, Copy, KeyRound, Pencil, X } from 'lucide-react';
 import type { Exam, ExamQuestion } from '../types/exam';
 import { getGradeLabel } from '../utils/examParser';
+import {
+  getExplanationImages,
+  getQuestionImages,
+} from '../utils/questionImages';
 import { MathText } from './MathText';
 
 export function hasQuestionAnswerKey(q: ExamQuestion): boolean {
   if (q.type === 'mcq') return Boolean(q.correctOption);
   if (q.type === 'true_false') return q.statements.length === 4;
   if (q.type === 'essay' || q.part === 'TL') {
-    return Boolean(q.explanation?.trim() || q.explanationImageUrl);
+    return Boolean(q.explanation?.trim() || getExplanationImages(q).length > 0);
   }
   return Boolean(q.shortAnswer?.trim());
 }
@@ -304,14 +308,17 @@ export const ExamAnswerKeyModal: React.FC<ExamAnswerKeyModalProps> = ({
 
               <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 text-sm text-slate-800 space-y-2">
                 <MathText text={selectedQuestion.stem || '(Chưa có nội dung đề bài)'} />
-                {selectedQuestion.imageUrl && (
-                  <div>
-                    <img
-                      src={selectedQuestion.imageUrl}
-                      alt={`Hình minh họa Câu ${selectedQuestion.order}`}
-                      referrerPolicy="no-referrer"
-                      className="max-h-48 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
-                    />
+                {getQuestionImages(selectedQuestion).length > 0 && (
+                  <div className="flex flex-col gap-2">
+                    {getQuestionImages(selectedQuestion).map((imgSrc, imgIdx) => (
+                      <img
+                        key={`${selectedQuestion.id}_akq_${imgIdx}`}
+                        src={imgSrc}
+                        alt={`Hình minh họa Câu ${selectedQuestion.order} (${imgIdx + 1})`}
+                        referrerPolicy="no-referrer"
+                        className="max-h-48 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
+                      />
+                    ))}
                   </div>
                 )}
                 {selectedQuestion.type === 'mcq' && selectedQuestion.options.length > 0 && (
@@ -371,7 +378,8 @@ export const ExamAnswerKeyModal: React.FC<ExamAnswerKeyModalProps> = ({
                       ))}
                     </div>
                   )}
-                {(selectedQuestion.explanation?.trim() || selectedQuestion.explanationImageUrl) && (
+                {(selectedQuestion.explanation?.trim() ||
+                  getExplanationImages(selectedQuestion).length > 0) && (
                   <div className="pt-2 border-t border-slate-200/70 text-xs text-slate-700 space-y-2">
                     <div>
                       <span className="font-semibold text-blue-800">Lời giải: </span>
@@ -379,13 +387,18 @@ export const ExamAnswerKeyModal: React.FC<ExamAnswerKeyModalProps> = ({
                         <MathText text={selectedQuestion.explanation} />
                       )}
                     </div>
-                    {selectedQuestion.explanationImageUrl && (
-                      <img
-                        src={selectedQuestion.explanationImageUrl}
-                        alt={`Ảnh lời giải Câu ${selectedQuestion.order}`}
-                        referrerPolicy="no-referrer"
-                        className="max-h-48 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
-                      />
+                    {getExplanationImages(selectedQuestion).length > 0 && (
+                      <div className="flex flex-col gap-2">
+                        {getExplanationImages(selectedQuestion).map((imgSrc, imgIdx) => (
+                          <img
+                            key={`${selectedQuestion.id}_akexp_${imgIdx}`}
+                            src={imgSrc}
+                            alt={`Ảnh lời giải Câu ${selectedQuestion.order} (${imgIdx + 1})`}
+                            referrerPolicy="no-referrer"
+                            className="max-h-48 w-auto max-w-full rounded border border-slate-200 bg-white object-contain"
+                          />
+                        ))}
+                      </div>
                     )}
                   </div>
                 )}

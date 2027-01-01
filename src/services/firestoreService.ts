@@ -18,6 +18,10 @@ import { getDownloadURL, ref as storageRef, uploadBytes } from 'firebase/storage
 import { updateProfile, type User } from 'firebase/auth';
 import { db, handleFirestoreError, isUserAdmin, OperationType, storage } from '../firebase';
 import { gradeExam, normalizeShortAnswer, resolveExamFormat } from '../utils/examParser';
+import {
+  MAX_QUESTION_TOTAL_IMAGE_CHARS,
+  sanitizeImageArrayForFirestore,
+} from '../utils/questionImages';
 import type {
   AdminStudentAttemptDetail,
   AdminWrongQuestionDetail,
@@ -52,6 +56,44 @@ function sanitizeMcqOptions(options?: ExamQuestion['options']) {
     }
     return clean;
   });
+}
+
+function applyQuestionImagePayload(
+  payload: Record<string, unknown>,
+  q: {
+    imageUrl?: string;
+    imageUrls?: string[];
+    explanationImageUrl?: string;
+    explanationImageUrls?: string[];
+  },
+) {
+  const optBytes = (payload.options as Array<{ imageUrl?: string }> | undefined)?.reduce(
+    (sum, o) => sum + (o.imageUrl?.length || 0),
+    0,
+  ) || 0;
+  const maxForQuestion = Math.max(180000, MAX_QUESTION_TOTAL_IMAGE_CHARS - optBytes);
+  const qImgs = sanitizeImageArrayForFirestore(
+    q.imageUrls,
+    q.imageUrl,
+    350000,
+    Math.min(460000, maxForQuestion),
+  );
+  if (qImgs.length > 0) {
+    payload.imageUrl = qImgs[0];
+    payload.imageUrls = qImgs;
+  }
+  const usedByQ = qImgs.reduce((sum, u) => sum + u.length, 0);
+  const maxForExp = Math.max(140000, MAX_QUESTION_TOTAL_IMAGE_CHARS - optBytes - usedByQ);
+  const expImgs = sanitizeImageArrayForFirestore(
+    q.explanationImageUrls,
+    q.explanationImageUrl,
+    350000,
+    Math.min(460000, maxForExp),
+  );
+  if (expImgs.length > 0) {
+    payload.explanationImageUrl = expImgs[0];
+    payload.explanationImageUrls = expImgs;
+  }
 }
 
 export function formatStudentAnswerSummary(
@@ -370,9 +412,6 @@ export async function saveExamWithQuestions(params: {
           updatedAt: serverTimestamp(),
         };
 
-        if (q.imageUrl && q.imageUrl.length <= 350000) {
-          payload.imageUrl = q.imageUrl;
-        }
         if (q.correctOption) {
           payload.correctOption = q.correctOption.slice(0, 4);
         }
@@ -382,9 +421,7 @@ export async function saveExamWithQuestions(params: {
         if (q.explanation && q.explanation.trim()) {
           payload.explanation = q.explanation.trim().slice(0, 4000);
         }
-        if (q.explanationImageUrl && q.explanationImageUrl.length <= 350000) {
-          payload.explanationImageUrl = q.explanationImageUrl;
-        }
+        applyQuestionImagePayload(payload, q);
         if (q.topic) {
           payload.topic = q.topic.slice(0, 120);
         }
@@ -1358,13 +1395,10 @@ export async function assignExamToClass(params: {
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         };
-        if (q.imageUrl && q.imageUrl.length <= 350000) payload.imageUrl = q.imageUrl;
         if (q.correctOption) payload.correctOption = q.correctOption.slice(0, 4);
         if (q.shortAnswer) payload.shortAnswer = q.shortAnswer.slice(0, 12);
         if (q.explanation && q.explanation.trim()) payload.explanation = q.explanation.trim().slice(0, 4000);
-        if (q.explanationImageUrl && q.explanationImageUrl.length <= 350000) {
-          payload.explanationImageUrl = q.explanationImageUrl;
-        }
+        applyQuestionImagePayload(payload, q);
         if (q.topic) payload.topic = q.topic.slice(0, 120);
         batch.set(qRef, payload);
       }
@@ -1688,15 +1722,12 @@ export async function syncAndRegradeExamAssignmentsAndSubmissions(params: {
             createdAt: existingCreatedAt.get(q.id) || serverTimestamp(),
             updatedAt: serverTimestamp(),
           };
-          if (q.imageUrl && q.imageUrl.length <= 350000) payload.imageUrl = q.imageUrl;
           if (q.correctOption) payload.correctOption = q.correctOption.slice(0, 4);
           if (q.shortAnswer) payload.shortAnswer = q.shortAnswer.slice(0, 12);
           if (q.explanation && q.explanation.trim()) {
             payload.explanation = q.explanation.trim().slice(0, 4000);
           }
-          if (q.explanationImageUrl && q.explanationImageUrl.length <= 350000) {
-            payload.explanationImageUrl = q.explanationImageUrl;
-          }
+          applyQuestionImagePayload(payload, q);
           if (q.topic) payload.topic = q.topic.slice(0, 120);
           batch.set(qRef, payload);
         }
@@ -2109,12 +2140,14 @@ function buildWrongQuestionDetailsFromAnswers(
       type: q.type,
       stem: q.stem,
       imageUrl: q.imageUrl,
+      imageUrls: q.imageUrls,
       options: q.options || [],
       correctOption: q.correctOption,
       statements: q.statements || [],
       shortAnswer: q.shortAnswer,
       explanation: q.explanation,
       explanationImageUrl: q.explanationImageUrl,
+      explanationImageUrls: q.explanationImageUrls,
       topic: q.topic,
       studentAnswerSummary: formatStudentAnswerSummary(q, ans),
       correctAnswerSummary: formatCorrectAnswerSummary(q),
@@ -2190,12 +2223,14 @@ export function buildZeroScoreWrongDetails(
       type: q.type,
       stem: q.stem,
       imageUrl: q.imageUrl,
+      imageUrls: q.imageUrls,
       options: q.options || [],
       correctOption: q.correctOption,
       statements: q.statements || [],
       shortAnswer: q.shortAnswer,
       explanation: q.explanation,
       explanationImageUrl: q.explanationImageUrl,
+      explanationImageUrls: q.explanationImageUrls,
       topic: q.topic,
       studentAnswerSummary: '(Bài 0 điểm — Sai / Bỏ trống toàn bộ)',
       correctAnswerSummary: formatCorrectAnswerSummary(q),
